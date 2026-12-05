@@ -12,7 +12,7 @@ mod service;
 
 pub(crate) use ipset::{CompiledIpSet, IpSetRegistry, compile_ip_set, union_ip_sets};
 pub(crate) use service::{
-    cached_compiled_policy_by_id, cities_payload, lookup_payload, lookup_region, lookup_regions,
+    cached_compiled_policies_by_id, cities_payload, lookup_payload, lookup_region, lookup_regions,
     migrate_cidr_query_caches_on_boot, provinces_payload,
 };
 #[cfg(test)]
@@ -676,18 +676,20 @@ mod tests {
             .await
             .unwrap();
 
-        let recovered = cached_compiled_policy_by_id(&state, &policy.id)
-            .await
-            .unwrap()
-            .expect("recover cached policy");
-        assert_eq!(recovered.id, policy.id);
-        assert_eq!(recovered.to_cidrs(), vec!["203.0.113.0/24"]);
-        assert!(
-            cached_compiled_policy_by_id(&state, "ipset-v2:missing")
-                .await
-                .unwrap()
-                .is_none()
-        );
+        let legacy_id = policy.legacy_id();
+        let missing_id = "ipset-v2:missing".to_string();
+        let recovered = cached_compiled_policies_by_id(
+            &state,
+            [policy.id.clone(), legacy_id.clone(), missing_id.clone()].into(),
+        )
+        .await
+        .unwrap();
+        let current = &recovered[&policy.id];
+        let legacy = &recovered[&legacy_id];
+        assert_eq!(current.id, policy.id);
+        assert_eq!(current.to_cidrs(), vec!["203.0.113.0/24"]);
+        assert_eq!(legacy.clone().into_current_format(), *current);
+        assert!(!recovered.contains_key(&missing_id));
     }
 
     #[tokio::test]

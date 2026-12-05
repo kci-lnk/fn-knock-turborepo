@@ -361,13 +361,13 @@ impl Drop for HostMappingsTransactionLease {
     }
 }
 
-pub(crate) async fn with_host_mappings_runtime_transaction<Sync, SyncFuture>(
+pub(crate) async fn with_host_mappings_runtime_transaction<Sync, SyncFuture, T>(
     state: &AppState,
     sync: Sync,
-) -> Result<(), String>
+) -> Result<T, String>
 where
     Sync: FnOnce(AppState) -> SyncFuture,
-    SyncFuture: std::future::Future<Output = Result<(), String>>,
+    SyncFuture: std::future::Future<Output = Result<T, String>>,
 {
     let _update_guard = state.gateway.host_mappings_update_lock.lock().await;
     let lease = acquire_host_mappings_transaction_lease(state)
@@ -386,10 +386,10 @@ where
     let release_result = lease.release().await.map_err(|error| error.to_string());
     match (sync_result, ownership_result, release_result) {
         (Err(error), _, _) => Err(error),
-        (Ok(()), Err(error), _) => Err(error),
-        (Ok(()), Ok(()), Err(error)) => Err(error),
-        (Ok(()), Ok(()), Ok(true)) => Ok(()),
-        (Ok(()), Ok(()), Ok(false)) => {
+        (Ok(_), Err(error), _) => Err(error),
+        (Ok(_), Ok(()), Err(error)) => Err(error),
+        (Ok(value), Ok(()), Ok(true)) => Ok(value),
+        (Ok(_), Ok(()), Ok(false)) => {
             Err("host mappings transaction lease ownership was lost before release".to_string())
         }
     }

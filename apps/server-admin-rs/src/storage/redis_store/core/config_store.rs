@@ -193,16 +193,38 @@ impl Store {
     }
 
     /// Atomically replaces the complete config only when the persisted
-    /// generation and value still match `expected`. This is reserved for
-    /// idempotent format migrations which must update host mappings and their
-    /// shared policy table in one commit.
+    /// generation and value still match `expected`, along with the derived
+    /// runtime record used when replaying the gateway configuration.
+    pub async fn compare_and_set_config_with_runtime(
+        &self,
+        expected: &Value,
+        replacement: &Value,
+        runtime_key: &str,
+        runtime: &Value,
+    ) -> crate::storage::StorageResult<Option<Value>> {
+        let runtime_raw = serde_json::to_string(runtime)?;
+        self.compare_and_set_config(expected, replacement, Some((runtime_key, &runtime_raw)))
+            .await
+    }
+
+    #[cfg(test)]
     pub async fn compare_and_set_config_migration(
         &self,
         expected: &Value,
         replacement: &Value,
     ) -> crate::storage::StorageResult<Option<Value>> {
+        self.compare_and_set_config(expected, replacement, None)
+            .await
+    }
+
+    async fn compare_and_set_config(
+        &self,
+        expected: &Value,
+        replacement: &Value,
+        runtime: Option<(&str, &str)>,
+    ) -> crate::storage::StorageResult<Option<Value>> {
         let mut expected_config = expected.clone();
-        take_config_generation_marker(&mut expected_config)?;
+        let expected_marker = take_config_generation_marker(&mut expected_config)?;
         strip_internal_config_metadata(&mut expected_config);
         let mut replacement_config = replacement.clone();
         strip_internal_config_metadata(&mut replacement_config);
@@ -211,7 +233,11 @@ impl Store {
             let snapshot = load_config_fence_snapshot(&mut conn).await?;
             let mut current_config = snapshot.config.clone();
             strip_internal_config_metadata(&mut current_config);
-            if current_config != expected_config {
+            if current_config != expected_config
+                || expected_marker
+                    .as_ref()
+                    .is_some_and(|marker| marker.generation != snapshot.generation)
+            {
                 return Ok(None);
             }
             let host_mappings_changed =
@@ -224,11 +250,12 @@ impl Store {
                 snapshot.generation
             };
             let replacement_raw = serde_json::to_string(&replacement_config)?;
-            if let Some(revision) = compare_and_set_config_fence_snapshot(
+            if let Some(revision) = compare_and_set_config_fence_with_runtime(
                 &mut conn,
                 &snapshot,
                 &replacement_raw,
                 replacement_generation,
+                runtime,
             )
             .await?
             {
@@ -562,6 +589,7 @@ impl Store {
                 "host_mappings"
                     | "host_mapping_groups"
                     | "host_mapping_grouped_view"
+                    | "gateway_visibility"
                     | "visibility_policies"
             )
         }) {
@@ -748,6 +776,23 @@ impl Store {
                     }
                 }
             };
+            // Visibility settings and policies have dedicated transactional writers.
+            // A whole-config settings save can carry an older policy table even when
+            // the host mappings themselves have not changed.
+            if requested_generation.is_some()
+                && let Some(replacement) = replacement_config.as_object_mut()
+            {
+                for key in ["gateway_visibility", "visibility_policies"] {
+                    match snapshot.config.get(key) {
+                        Some(value) => {
+                            replacement.insert(key.to_string(), value.clone());
+                        }
+                        None => {
+                            replacement.remove(key);
+                        }
+                    }
+                }
+            }
             // A whole-config writer can be holding an older snapshot while the
             // protocol page commits. Keep the latest rule/policy pair together.
             if let Some(marker) = &requested_generation

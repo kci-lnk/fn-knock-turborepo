@@ -287,6 +287,12 @@ pub(super) fn eval_command_tx(
         }
         set_string_tx(tx, config_key, replacement_config_raw, None)?;
         set_string_tx(tx, generation_key, replacement_generation_raw, None)?;
+        if let Some(runtime_key) = keys.get(2) {
+            let runtime_raw = argv
+                .get(6)
+                .ok_or_else(|| storage_error("config CAS runtime value missing"))?;
+            set_string_tx(tx, runtime_key, runtime_raw, None)?;
+        }
         let replacement_generation = replacement_generation_raw
             .parse::<u64>()
             .map_err(|_| storage_error("config CAS replacement generation is invalid"))?;

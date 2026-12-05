@@ -98,7 +98,24 @@ pub(super) async fn compare_and_set_config_fence_snapshot(
     replacement_raw: &str,
     replacement_generation: u64,
 ) -> crate::storage::StorageResult<Option<u64>> {
-    let applied: i64 = redis::cmd("EVAL")
+    compare_and_set_config_fence_with_runtime(
+        conn,
+        snapshot,
+        replacement_raw,
+        replacement_generation,
+        None,
+    )
+    .await
+}
+
+pub(super) async fn compare_and_set_config_fence_with_runtime(
+    conn: &mut ConnectionManager,
+    snapshot: &ConfigFenceSnapshot,
+    replacement_raw: &str,
+    replacement_generation: u64,
+    runtime: Option<(&str, &str)>,
+) -> crate::storage::StorageResult<Option<u64>> {
+    let mut command = redis::cmd("EVAL")
         .arg(
             r#"
 -- fn-knock:eval:cas-config-host-generation-raw:v3
@@ -116,12 +133,19 @@ if not raw_matches(current_config, ARGV[1], ARGV[2])
 end
 redis.call("SET", KEYS[1], ARGV[5])
 redis.call("SET", KEYS[2], ARGV[6])
+if KEYS[3] then
+  redis.call("SET", KEYS[3], ARGV[7])
+end
 return 1
 "#,
         )
-        .arg(2)
+        .arg(if runtime.is_some() { 3 } else { 2 })
         .arg(CONFIG_KEY)
-        .arg(HOST_MAPPINGS_GENERATION_KEY)
+        .arg(HOST_MAPPINGS_GENERATION_KEY);
+    if let Some((key, _)) = runtime {
+        command = command.arg(key);
+    }
+    command = command
         .arg(if snapshot.config_raw.is_some() {
             "1"
         } else {
@@ -135,9 +159,11 @@ return 1
         })
         .arg(snapshot.generation_raw.as_deref().unwrap_or(""))
         .arg(replacement_raw)
-        .arg(replacement_generation.to_string())
-        .query_async(conn)
-        .await?;
+        .arg(replacement_generation.to_string());
+    if let Some((_, value)) = runtime {
+        command = command.arg(value);
+    }
+    let applied: i64 = command.query_async(conn).await?;
     if applied == 0 {
         return Ok(None);
     }

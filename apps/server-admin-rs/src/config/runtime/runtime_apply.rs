@@ -118,7 +118,9 @@ async fn apply_run_type_config_inner(
         "sync crawler blocker config",
     );
     whitelist::sync_reverse_proxy_trusted_ips(state).await;
-    if let Err(error) = gateway_settings::sync_gateway_visibility_runtime_from_store(state).await {
+    if let Err(error) =
+        gateway_settings::sync_gateway_visibility_runtime_from_store_locked(state).await
+    {
         tracing::warn!(
             %error,
             "failed to sync gateway visibility runtime during run type apply"

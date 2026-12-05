@@ -134,17 +134,31 @@ pub(super) async fn get_gateway_visibility_details(state: &AppState) -> anyhow::
 pub(super) async fn update_gateway_visibility_inner(
     state: &AppState,
     body: &Value,
+    translator: &Translator,
 ) -> Result<Value, String> {
     let Some(object) = body.as_object() else {
         return Err("Gateway visibility payload must be an object".to_string());
     };
     let compiled = compile_gateway_visibility_config(state, object).await?;
-    let mut next_config = state
+    proxy_config::with_host_mappings_runtime_transaction(state, |state| async move {
+        let _guard = state.gateway.gateway_visibility_update_lock.lock().await;
+        apply_gateway_visibility(&state, compiled, translator).await
+    })
+    .await
+}
+
+async fn apply_gateway_visibility(
+    state: &AppState,
+    compiled: CompiledGatewayVisibility,
+    translator: &Translator,
+) -> Result<Value, String> {
+    let previous = state
         .storage
         .store
         .get_config()
         .await
         .map_err(|error| error.to_string())?;
+    let mut next_config = previous.clone();
     let config_object = ensure_object(&mut next_config);
     config_object.insert("gateway_visibility".to_string(), compiled.config.clone());
     let mut policies = config_object
@@ -155,15 +169,13 @@ pub(super) async fn update_gateway_visibility_inner(
     if let Some(policy) = &compiled.policy {
         policies.insert(policy.id.clone(), policy.to_config_value());
     }
-    let mut referenced = config_object
-        .get("host_mappings")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|mapping| mapping.pointer("/visibility/policy_id"))
-        .filter_map(Value::as_str)
-        .map(ToString::to_string)
-        .collect::<BTreeSet<_>>();
+    let mut referenced = proxy_config::referenced_host_ipset_policy_ids(
+        config_object
+            .get("host_mappings")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten(),
+    );
     if let Some(policy_id) = compiled
         .config
         .get("policy_id")
@@ -175,19 +187,32 @@ pub(super) async fn update_gateway_visibility_inner(
     policies.retain(|id, _| referenced.contains(id));
     config_object.insert("visibility_policies".to_string(), Value::Object(policies));
 
-    state
-        .storage
-        .store
-        .save_config(&next_config)
-        .await
-        .map_err(|error| error.to_string())?;
-    state
-        .storage
-        .store
-        .set_json_value(GATEWAY_VISIBILITY_RUNTIME_KEY, &compiled.runtime)
-        .await
-        .map_err(|error| error.to_string())?;
-    sync_gateway_visibility_runtime(state, &compiled.runtime).await?;
+    let result = async {
+        sync_gateway_visibility_runtime(state, &compiled.runtime).await?;
+        state
+            .storage
+            .store
+            .compare_and_set_config_with_runtime(
+                &previous,
+                &next_config,
+                GATEWAY_VISIBILITY_RUNTIME_KEY,
+                &compiled.runtime,
+            )
+            .await
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "configuration changed while updating gateway visibility".to_string())?;
+        Ok::<_, String>(())
+    }
+    .await;
+    if let Err(message) = result {
+        let rollback_error = rollback_gateway_visibility(state, translator).await;
+        return Err(rollback_message(
+            translator,
+            &message,
+            rollback_error.as_deref(),
+            "server.admin.gatewayVisibility.updateFailedRolledBack",
+        ));
+    }
 
     Ok(json!({
         "config": compiled.config,

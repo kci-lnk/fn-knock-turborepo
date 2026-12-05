@@ -175,13 +175,43 @@ impl CompiledIpSet {
     /// Re-encodes a validated legacy policy without re-fetching or expanding
     /// the original CIDR source list.
     pub(crate) fn into_current_format(mut self) -> Self {
-        self.format_version = COMPILED_IP_SET_FORMAT_VERSION;
-        self.id = policy_id(
-            COMPILED_IP_SET_FORMAT_VERSION,
+        if self.format_version != COMPILED_IP_SET_FORMAT_VERSION {
+            self.format_version = COMPILED_IP_SET_FORMAT_VERSION;
+            self.id = policy_id(self.format_version, &self.ipv4_ranges, &self.ipv6_ranges);
+        }
+        self
+    }
+
+    pub(crate) fn legacy_id(&self) -> String {
+        policy_id(
+            LEGACY_COMPILED_IP_SET_FORMAT_VERSION,
             &self.ipv4_ranges,
             &self.ipv6_ranges,
-        );
-        self
+        )
+    }
+
+    /// Retain the encoding expected by a verified reference until it is migrated.
+    pub(crate) fn into_referenced_format(mut self, id: &str) -> Option<Self> {
+        if self.id == id {
+            return Some(self);
+        }
+        let format = if id.starts_with("ipset-v1:") {
+            LEGACY_COMPILED_IP_SET_FORMAT_VERSION
+        } else if id.starts_with("ipset-v2:") {
+            COMPILED_IP_SET_FORMAT_VERSION
+        } else {
+            return None;
+        };
+        if format == self.format_version {
+            return None;
+        }
+        let expected = policy_id(format, &self.ipv4_ranges, &self.ipv6_ranges);
+        if id != expected {
+            return None;
+        }
+        self.id = expected;
+        self.format_version = format;
+        Some(self)
     }
 
     fn encoded_ranges(&self) -> Result<(Vec<u8>, Vec<u8>), String> {
@@ -770,6 +800,13 @@ mod tests {
             CompiledIpSet::from_config_value(&compiled.id, &compiled.to_config_value()).unwrap();
         assert_eq!(round_trip.ipv4_ranges, decoded.ipv4_ranges);
         assert_eq!(round_trip.ipv6_ranges, decoded.ipv6_ranges);
+        let recovered = compiled.into_referenced_format(&decoded.id).unwrap();
+        assert_eq!(recovered.to_config_value(), legacy);
+        assert!(
+            recovered
+                .into_referenced_format("ipset-v2:wrong-id")
+                .is_none()
+        );
     }
 
     #[test]

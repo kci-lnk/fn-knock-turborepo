@@ -2,24 +2,21 @@ use super::*;
 
 pub(super) async fn rollback_gateway_visibility(
     state: &AppState,
-    previous_config: &Value,
-    previous_runtime: &Value,
     translator: &Translator,
 ) -> Option<String> {
-    if let Err(error) = state.storage.store.save_config(previous_config).await {
-        tracing::warn!(%error, "failed to rollback gateway visibility config");
-        return Some(translator.t("server.admin.rollback.restoreVisibilityConfigFailed"));
-    }
-    if let Err(error) = state
+    let runtime = match state
         .storage
         .store
-        .set_json_value(GATEWAY_VISIBILITY_RUNTIME_KEY, previous_runtime)
+        .get_json_value(GATEWAY_VISIBILITY_RUNTIME_KEY)
         .await
     {
-        tracing::warn!(%error, "failed to rollback gateway visibility runtime");
-        return Some(translator.t("server.admin.rollback.restoreVisibilityRuntimeFailed"));
-    }
-    if let Err(error) = sync_gateway_visibility_runtime(state, previous_runtime).await {
+        Ok(runtime) => runtime.unwrap_or_else(default_gateway_visibility_runtime),
+        Err(error) => {
+            tracing::warn!(%error, "failed to read persisted gateway visibility during rollback");
+            return Some(translator.t("server.admin.rollback.restoreVisibilityRuntimeFailed"));
+        }
+    };
+    if let Err(error) = sync_gateway_visibility_runtime(state, &runtime).await {
         tracing::warn!(%error, "failed to rollback gateway visibility runtime on go gateway");
         return Some(translator.t("server.admin.rollback.restoreGatewayVisibilityFailed"));
     }

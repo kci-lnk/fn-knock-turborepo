@@ -297,7 +297,7 @@ use runtime::{
 };
 pub(crate) use runtime::{
     sync_gateway_runtime, sync_gateway_target_runtime_for_config,
-    sync_gateway_visibility_runtime_from_store,
+    sync_gateway_visibility_runtime_from_store, sync_gateway_visibility_runtime_from_store_locked,
 };
 
 #[cfg(test)]

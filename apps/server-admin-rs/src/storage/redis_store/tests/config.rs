@@ -1,6 +1,81 @@
 use super::*;
 
 #[tokio::test]
+async fn stale_settings_save_keeps_repaired_visibility_policies() {
+    let (_dir, reader) = open_test_store().await;
+    let writer = Store::connect(&reader.path).await.unwrap();
+    let mut stale = reader.get_config().await.unwrap();
+    let initial = writer.get_config().await.unwrap();
+    let mut repaired = initial.clone();
+    let policy = crate::cidr::compile_ip_set(["203.0.113.0/24"]).unwrap();
+    repaired["gateway_visibility"] = json!({"enabled": true, "policy_id": policy.id});
+    repaired["visibility_policies"] = json!({(&policy.id): policy.to_config_value()});
+    let runtime = json!({"enabled": true, "policy_id": policy.id});
+    writer
+        .compare_and_set_config_with_runtime(
+            &initial,
+            &repaired,
+            "fn_knock:gateway:visibility:runtime",
+            &runtime,
+        )
+        .await
+        .unwrap()
+        .expect("commit recovered policy");
+
+    stale["appearance"] = json!({"theme_color_preset": "forest"});
+    reader.save_config(&stale).await.unwrap();
+    let saved = reader.get_config().await.unwrap();
+    assert_eq!(saved["gateway_visibility"], repaired["gateway_visibility"]);
+    assert_eq!(
+        saved["visibility_policies"],
+        repaired["visibility_policies"]
+    );
+    assert_eq!(saved["appearance"], stale["appearance"]);
+}
+
+#[tokio::test]
+async fn visibility_config_commit_rolls_back_when_runtime_write_fails() {
+    let (_dir, store) = open_test_store().await;
+    let initial = store.get_config().await.unwrap();
+    let mut candidate = initial.clone();
+    candidate["gateway_visibility"]["enabled"] = json!(true);
+    let key = "fn_knock:gateway:visibility:runtime";
+    store
+        .set_json_value(key, &json!({"enabled": false}))
+        .await
+        .unwrap();
+    store
+        .manager
+        .call(|conn| {
+            conn.execute_batch(
+                "CREATE TRIGGER reject_visibility_runtime BEFORE INSERT ON kv_strings
+            WHEN NEW.key = 'fn_knock:gateway:visibility:runtime'
+            BEGIN SELECT RAISE(ABORT, 'injected visibility runtime failure'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    assert!(
+        store
+            .compare_and_set_config_with_runtime(
+                &initial,
+                &candidate,
+                key,
+                &json!({"enabled": true})
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(store.get_config().await.unwrap(), initial);
+    assert_eq!(
+        store.get_json_value(key).await.unwrap(),
+        Some(json!({"enabled": false}))
+    );
+}
+
+#[tokio::test]
 async fn fingerprint_reuse_preserves_legacy_serialization_for_equal_json_values() {
     let (_dir, store) = open_test_store().await;
     let legacy = r#"{"host_mappings":[{"weight":-0.0}]}"#;

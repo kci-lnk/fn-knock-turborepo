@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     CidrError, CidrLookup, CidrRegionQuery, CidrSelection, configured_cidr_source, fetch_data,
@@ -57,17 +58,21 @@ pub(crate) async fn migrate_cidr_query_caches_on_boot(state: &AppState) -> anyho
     Ok(migrated)
 }
 
-/// Recovers an immutable policy from compact query caches by its content ID.
-/// This is intentionally an offline scan: boot migration must be able to
+/// Recovers immutable policies by their content IDs in one offline cache scan.
+/// Boot migration must be able to
 /// repair a dangling reference without depending on the CIDR network service.
-pub(crate) async fn cached_compiled_policy_by_id(
+pub(crate) async fn cached_compiled_policies_by_id(
     state: &AppState,
-    policy_id: &str,
-) -> anyhow::Result<Option<crate::cidr::CompiledIpSet>> {
-    let policy_id = policy_id.trim();
-    if policy_id.is_empty() {
-        return Ok(None);
+    mut missing: BTreeSet<String>,
+) -> anyhow::Result<BTreeMap<String, crate::cidr::CompiledIpSet>> {
+    let mut found = BTreeMap::new();
+    if missing.is_empty() {
+        return Ok(found);
     }
+    let mut legacy_count = missing
+        .iter()
+        .filter(|id| id.starts_with("ipset-v1:"))
+        .count();
     let keys = state
         .storage
         .store
@@ -83,11 +88,24 @@ pub(crate) async fn cached_compiled_policy_by_id(
         let Ok(policy) = crate::cidr::CompiledIpSet::from_transport_value(encoded) else {
             continue;
         };
-        if policy.id == policy_id {
-            return Ok(Some(policy.into_current_format()));
+        let policy = policy.into_current_format();
+        if legacy_count > 0 {
+            let legacy_id = policy.legacy_id();
+            if missing.remove(&legacy_id)
+                && let Some(legacy) = policy.clone().into_referenced_format(&legacy_id)
+            {
+                found.insert(legacy_id, legacy);
+                legacy_count -= 1;
+            }
+        }
+        if missing.remove(&policy.id) {
+            found.insert(policy.id.clone(), policy);
+        }
+        if missing.is_empty() {
+            break;
         }
     }
-    Ok(None)
+    Ok(found)
 }
 
 pub(crate) async fn lookup_regions(

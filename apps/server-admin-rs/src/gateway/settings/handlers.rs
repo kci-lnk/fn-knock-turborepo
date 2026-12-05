@@ -208,51 +208,9 @@ pub(super) async fn update_gateway_visibility(
     Json(body): Json<Value>,
 ) -> Response {
     let translator = Translator::from_state(&state).await;
-    let _guard = state.gateway.gateway_visibility_update_lock.lock().await;
-    let previous_config = match state.storage.store.get_config().await {
-        Ok(config) => config,
-        Err(error) => {
-            tracing::warn!(%error, "failed to load config before gateway visibility update");
-            return response::error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                gateway_route_text(&translator, "loadConfigFailed"),
-            );
-        }
-    };
-    let previous_runtime = match state
-        .storage
-        .store
-        .get_json_value(GATEWAY_VISIBILITY_RUNTIME_KEY)
-        .await
-    {
-        Ok(runtime) => runtime.unwrap_or_else(default_gateway_visibility_runtime),
-        Err(error) => {
-            tracing::warn!(%error, "failed to load gateway visibility runtime before update");
-            return response::error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                gateway_route_text(&translator, "loadRuntimeFailed"),
-            );
-        }
-    };
-
-    match update_gateway_visibility_inner(&state, &body).await {
+    match update_gateway_visibility_inner(&state, &body, &translator).await {
         Ok(data) => response::ok(data).into_response(),
-        Err(message) => {
-            let rollback_error = rollback_gateway_visibility(
-                &state,
-                &previous_config,
-                &previous_runtime,
-                &translator,
-            )
-            .await;
-            let message = rollback_message(
-                &translator,
-                &message,
-                rollback_error.as_deref(),
-                "server.admin.gatewayVisibility.updateFailedRolledBack",
-            );
-            response::error(StatusCode::BAD_GATEWAY, message)
-        }
+        Err(message) => response::error(StatusCode::BAD_GATEWAY, message),
     }
 }
 

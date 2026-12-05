@@ -4,17 +4,39 @@ pub(super) async fn sync_gateway_visibility_runtime(
     state: &AppState,
     runtime: &Value,
 ) -> Result<(), String> {
-    ensure_go_success(
-        state
-            .gateway
-            .client
-            .set_gateway_visibility(&visibility_sync_payload(runtime))
-            .await
-            .map_err(|error| error.to_string())?,
-    )
+    let payload = visibility_sync_payload(runtime);
+    let response = state
+        .gateway
+        .client
+        .set_gateway_visibility(&payload)
+        .await
+        .map_err(|error| error.to_string())?;
+    ensure_go_success(response.clone())?;
+    let expected_id = payload
+        .get("policy_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty());
+    if response.pointer("/data/enabled") != payload.get("enabled")
+        || (payload["enabled"] == true
+            && expected_id.is_some()
+            && response.pointer("/data/policy_id").and_then(Value::as_str) != expected_id)
+    {
+        return Err("Go backend did not apply gateway visibility settings".to_string());
+    }
+    Ok(())
 }
 
 pub(crate) async fn sync_gateway_visibility_runtime_from_store(
+    state: &AppState,
+) -> Result<(), String> {
+    proxy_config::with_host_mappings_runtime_transaction(state, |state| async move {
+        sync_gateway_visibility_runtime_from_store_locked(&state).await
+    })
+    .await
+}
+
+/// The caller already holds the host-mappings transaction lease.
+pub(crate) async fn sync_gateway_visibility_runtime_from_store_locked(
     state: &AppState,
 ) -> Result<(), String> {
     let _guard = state.gateway.gateway_visibility_update_lock.lock().await;

@@ -5,7 +5,7 @@
     "author": "kci-lnk",
     "homepage": "https://github.com/kci-lnk/fn-knock-turborepo",
     "description": "fn-knock 官方 fnOS 原生 FPK 应用源。",
-    "updated_at": "2026-11-26T07:58:22Z"
+    "updated_at": "2026-12-05T19:54:48Z"
   },
   "apps": {
     "fn-knock": {
@@ -28,10 +28,26 @@
       "license": "MIT",
       "install_type": "root",
       "service_port": 7999,
-      "icon_url": "https://raw.githubusercontent.com/kci-lnk/fn-knock-turborepo/v2.5.12/apps/fn-knock/ICON_256.PNG",
-      "readme_url": "https://raw.githubusercontent.com/kci-lnk/fn-knock-turborepo/v2.5.12/README.md",
-      "updated_at": "2026-11-26T07:58:22Z",
+      "icon_url": "https://raw.githubusercontent.com/kci-lnk/fn-knock-turborepo/v2.6.0/apps/fn-knock/ICON_256.PNG",
+      "readme_url": "https://raw.githubusercontent.com/kci-lnk/fn-knock-turborepo/v2.6.0/README.md",
+      "updated_at": "2026-12-05T19:54:48Z",
       "releases": {
+        "2.6.0": {
+          "changelog": "# fn-knock 2.6.0\n\n- 本机和 SSH 会话新增文件管理器，可浏览目录、上传和下载文件、创建目录、重命名及删除文件。支持将目录或多个选中的文件打包为 ZIP 下载。\n- 协议映射支持按规则设置可见性，可单独配置每条映射的访问范围。\n- 修复保存可见性设置时可能丢失已引用 IP 策略的问题。\n- 将登录会话的空闲时长、最长有效期及固定有效期选项集中到「系统设置 → 会话」页面，用户可自由设置“滑动会话“，支持会话自动续期操作。\n- 优化 SSH 安全日志读取，减少大日志文件的读取开销。\n- 飞牛 fnOS 标准版和 Lite 的 amd64、arm64 安装包均使用开发者证书签名。在线升级会保留签名安装包，本地打包也会校验签名。\n- 更新前端依赖和 Go 网关的 gRPC 依赖，修复已知安全问题。\n",
+          "updated_at": "2026-12-05T19:54:48Z",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/kci-lnk/fn-knock-turborepo/releases/download/v2.6.0/fn-knock-2.6.0-fnos-amd64.fpk",
+              "sha256": "c7a2d451f60611f0d99ac37d690799a901728efbbd057495c04f96a4969603be",
+              "size": 31033191
+            },
+            "arm": {
+              "download_url": "https://github.com/kci-lnk/fn-knock-turborepo/releases/download/v2.6.0/fn-knock-2.6.0-fnos-arm64.fpk",
+              "sha256": "9596ef84d0a570b33e4d4eaf44c672c30ada27ba5b106aeedd5bea5693b64962",
+              "size": 29925781
+            }
+          }
+        },
         "2.5.12": {
           "changelog": "# fn-knock 2.5.12\n\n- 新增 DNSHE 以支持 ACME DNS 验证并签发证书\n- 管理面板新增 iframe 嵌入开关，默认禁止嵌入，可在功能设置中启用。\n- 系统设置会显示 Cloudflared 和 FRP 的已安装版本及目标版本\n- 运行状态和事件中心会区分尚未确认退出的进程与已确认的运行故障，减少误报。\n- 修复网关在 Windows 上识别端口占用错误的问题，并升级 WebSocket 依赖以修复安全漏洞。",
           "updated_at": "2026-11-26T07:58:22Z",
@@ -45,22 +61,6 @@
               "download_url": "https://github.com/kci-lnk/fn-knock-turborepo/releases/download/v2.5.12/fn-knock-2.5.12-fnos-arm64.fpk",
               "sha256": "2abdce72d1dcda079ac904f461399c07a7787419047dde75cce1dd8bad717e32",
               "size": 29630418
-            }
-          }
-        },
-        "2.5.11": {
-          "changelog": "# fn-knock 2.5.11\n\n- 支持在飞牛应用设置中配置 Cloudflare Tunnel 专用回源端口，并完善端口冲突诊断，方便同机部署多个实例。Docker 部署也可通过环境变量配置独立回源端口。\n- 协议映射支持单条及批量启用、停用，方便集中管理转发规则。\n- 企业微信通知支持按需开启 Markdown 格式，并修复并发修改通知配置时可能覆盖其他改动的问题。\n- 修复内置 QQ 登录的客户端凭据校验，确保使用内置公共客户端配置。\n- 修复 FPK 无法自动升级的问题。\n\n升级提示：修改 Cloudflare 专用回源端口后，请同步更新手工隧道的 Service URL；托管隧道需重新预览并应用配置。\n",
-          "updated_at": "2026-11-14T16:47:51Z",
-          "packages": {
-            "x86": {
-              "download_url": "https://github.com/kci-lnk/fn-knock-turborepo/releases/download/v2.5.11/fn-knock-2.5.11-fnos-amd64.fpk",
-              "sha256": "c5a9150835e7d98be2cecc3b40f357a6e64cb526e906579dfe090e60c4a65151",
-              "size": 30681547
-            },
-            "arm": {
-              "download_url": "https://github.com/kci-lnk/fn-knock-turborepo/releases/download/v2.5.11/fn-knock-2.5.11-fnos-arm64.fpk",
-              "sha256": "fd02cc67610d5d687caefd94748e8b948152a4a8679adead9736d104bed52a63",
-              "size": 29602929
             }
           }
         }

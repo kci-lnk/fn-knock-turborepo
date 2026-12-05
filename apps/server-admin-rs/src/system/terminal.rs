@@ -7,6 +7,7 @@
 mod access;
 mod backup;
 pub(crate) mod domain;
+mod files;
 mod http;
 mod legacy_cleanup;
 mod local;

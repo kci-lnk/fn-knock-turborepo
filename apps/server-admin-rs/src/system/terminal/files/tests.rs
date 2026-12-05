@@ -1,0 +1,220 @@
+use axum::body::Body;
+use tokio::{fs, io::AsyncReadExt as _};
+use tokio_util::sync::CancellationToken;
+
+use super::{
+    FileAction, FileSelection, TerminalErrorCode, TerminalFileCommand, TerminalFileCommandResult,
+    backend::Backend, child_path, operations,
+};
+
+async fn selection(backend: &Backend, path: &str) -> FileSelection {
+    FileSelection {
+        path: path.into(),
+        revision: backend.entry(path).await.unwrap().revision,
+    }
+}
+
+async fn command(
+    backend: &Backend,
+    action: FileAction,
+    paths: &[&str],
+    directory: Option<&str>,
+    name: Option<&str>,
+) -> TerminalFileCommandResult {
+    let mut sources = Vec::new();
+    for path in paths {
+        sources.push(selection(backend, path).await);
+    }
+    operations::run(
+        backend,
+        &CancellationToken::new(),
+        TerminalFileCommand {
+            generation: 1,
+            action,
+            sources,
+            directory: directory.map(String::from),
+            name: name.map(String::from),
+        },
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn binary_upload_preserves_existing_files_and_cleans_staging() {
+    let directory = tempfile::tempdir().unwrap();
+    let backend = Backend::Local(directory.path().into());
+    let root = backend.directory(None).await.unwrap();
+    let payload = vec![0, 1, 127, 255];
+    let cancel = CancellationToken::new();
+    operations::upload(
+        &backend,
+        &cancel,
+        &root,
+        "中文 binary.bin",
+        4,
+        Body::from(payload.clone()),
+    )
+    .await
+    .unwrap();
+
+    let path = child_path(&root, "中文 binary.bin");
+    let mut downloaded = Vec::new();
+    backend
+        .open_read(&path)
+        .await
+        .unwrap()
+        .read_to_end(&mut downloaded)
+        .await
+        .unwrap();
+    assert_eq!(downloaded, payload);
+
+    let conflict = operations::upload(
+        &backend,
+        &cancel,
+        &root,
+        "中文 binary.bin",
+        1,
+        Body::from(vec![42]),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(conflict.code, TerminalErrorCode::Conflict);
+    assert_eq!(fs::read(&path).await.unwrap(), payload);
+
+    let short = operations::upload(&backend, &cancel, &root, "short", 2, Body::from(vec![42]))
+        .await
+        .unwrap_err();
+    assert_eq!(short.code, TerminalErrorCode::InvalidRequest);
+    assert_eq!(backend.entries(&root).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn batch_operations_copy_move_and_delete_tree_without_following_links() {
+    let directory = tempfile::tempdir().unwrap();
+    let backend = Backend::Local(directory.path().into());
+    let root = backend.directory(None).await.unwrap();
+    let source = child_path(&root, "source");
+    let destination = child_path(&root, "dest");
+    let moved = child_path(&root, "moved");
+    let outside = child_path(&root, "outside");
+    for path in [&destination, &moved, &outside] {
+        fs::create_dir(path).await.unwrap();
+    }
+    fs::create_dir_all(child_path(&source, "empty/subdir"))
+        .await
+        .unwrap();
+    fs::write(child_path(&source, "file"), b"original")
+        .await
+        .unwrap();
+    fs::write(child_path(&outside, "sentinel"), b"preserve")
+        .await
+        .unwrap();
+    fs::symlink(&outside, child_path(&source, "outside-link"))
+        .await
+        .unwrap();
+    let second = child_path(&root, "second");
+    fs::write(&second, b"another").await.unwrap();
+    fs::write(child_path(&destination, "second"), b"existing")
+        .await
+        .unwrap();
+
+    let copy = command(
+        &backend,
+        FileAction::Copy,
+        &[&source, &second],
+        Some(&destination),
+        None,
+    )
+    .await;
+    assert_eq!(copy.items[0].error_code, None);
+    assert_eq!(copy.items[1].error_code, Some(TerminalErrorCode::Conflict));
+
+    let copied = child_path(&destination, "source");
+    assert_eq!(
+        fs::read(child_path(&copied, "file")).await.unwrap(),
+        b"original"
+    );
+    assert!(
+        fs::metadata(child_path(&copied, "empty/subdir"))
+            .await
+            .unwrap()
+            .is_dir()
+    );
+    assert_eq!(
+        fs::read_link(child_path(&copied, "outside-link"))
+            .await
+            .unwrap()
+            .to_str(),
+        Some(outside.as_str())
+    );
+
+    let child = child_path(&source, "empty");
+    let rejected = command(&backend, FileAction::Copy, &[&source], Some(&child), None).await;
+    assert_eq!(
+        rejected.items[0].error_code,
+        Some(TerminalErrorCode::InvalidRequest)
+    );
+
+    let results = command(
+        &backend,
+        FileAction::Move,
+        &[&copied, &second],
+        Some(&moved),
+        None,
+    )
+    .await;
+    assert!(results.items.iter().all(|item| item.error_code.is_none()));
+    assert!(!fs::try_exists(&copied).await.unwrap());
+    assert!(!fs::try_exists(&second).await.unwrap());
+
+    let results = command(
+        &backend,
+        FileAction::Delete,
+        &[&child_path(&moved, "source"), &child_path(&moved, "second")],
+        None,
+        None,
+    )
+    .await;
+    assert!(results.items.iter().all(|item| item.error_code.is_none()));
+    assert!(backend.entries(&moved).await.unwrap().is_empty());
+    assert_eq!(
+        fs::read(child_path(&outside, "sentinel")).await.unwrap(),
+        b"preserve"
+    );
+}
+
+#[tokio::test]
+async fn a_replaced_source_is_reported_instead_of_deleted() {
+    let directory = tempfile::tempdir().unwrap();
+    let backend = Backend::Local(directory.path().into());
+    let root = backend.directory(None).await.unwrap();
+    let path = child_path(&root, "source");
+    fs::write(&path, b"source").await.unwrap();
+    let stale = selection(&backend, &path).await;
+    fs::write(child_path(&root, "replacement"), b"replacement")
+        .await
+        .unwrap();
+    fs::rename(child_path(&root, "replacement"), &path)
+        .await
+        .unwrap();
+
+    let result = operations::run(
+        &backend,
+        &CancellationToken::new(),
+        TerminalFileCommand {
+            generation: 1,
+            action: FileAction::Delete,
+            sources: vec![stale],
+            directory: None,
+            name: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        result.items[0].error_code,
+        Some(TerminalErrorCode::FileEntryChanged)
+    );
+    assert_eq!(fs::read(&path).await.unwrap(), b"replacement");
+}

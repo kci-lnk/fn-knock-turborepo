@@ -84,6 +84,9 @@ struct ConnectedShell {
 
 #[async_trait]
 impl InteractiveShell for ConnectedShell {
+    fn file_source(&self) -> Option<super::files::FileSource> {
+        Some(super::files::FileSource::Ssh(self.session.clone()))
+    }
     fn metrics_collector(&self) -> Option<Arc<dyn super::metrics::MetricsCollector>> {
         Some(Arc::new(super::metrics::SshCollector(Arc::clone(
             &self.session,

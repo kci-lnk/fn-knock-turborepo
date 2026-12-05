@@ -452,6 +452,14 @@ pub enum TerminalErrorCode {
     ConnectTimeout,
     Conflict,
     UpstreamUnavailable,
+    FileServiceUnavailable,
+    FileNotFound,
+    FilePermissionDenied,
+    FileTooLarge,
+    FileOutcomeUnknown,
+    FileSourceNotRemoved,
+    FileEntryChanged,
+    FilePartialDelete,
     InternalError,
 }
 

@@ -2,8 +2,11 @@
 // TERMINAL_TEST_BROWSER=chromium|firefox|webkit
 // TERMINAL_TEST_RUNTIME=1 additionally starts an isolated macOS/Linux PTY backend.
 // TERMINAL_TEST_SSH=1 also exercises a temporary loopback sshd (Unix, ssh-keygen required).
+// TERMINAL_TEST_FILES=1 verifies file operations on the selected runtime backends.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, firefox, webkit } from "playwright";
@@ -288,6 +291,25 @@ try {
           ssh.connection,
         );
       await page.waitForFunction(() => window.terminalPerf.readyForInput());
+      if (process.env.TERMINAL_TEST_FILES === "1") {
+        const directory = await mkdtemp(
+          join(tmpdir(), "fn-knock-terminal-files-"),
+        );
+        try {
+          await symlink("missing-target", join(directory, "dangling-link"));
+          const result = await page.evaluate(
+            (path) => window.terminalPerf.verifyFileOperations(path),
+            directory,
+          );
+          assert.deepEqual(result.bytes, [0, 1, 13, 255]);
+          assert.match(result.disposition, /filename\*=UTF-8''/);
+          assert.equal(result.conflict, "conflict");
+          assert.deepEqual(result.remaining, []);
+          console.log(`[terminal files] ${transport} passed`);
+        } finally {
+          await rm(directory, { recursive: true, force: true });
+        }
+      }
       // Both editors operate on unnamed buffers in an isolated runtime; no user files.
       await page.evaluate(() =>
         window.terminalPerf.queue.sendTerminalPayloadNow(

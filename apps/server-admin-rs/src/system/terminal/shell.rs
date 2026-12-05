@@ -13,6 +13,9 @@ pub(super) enum ShellEvent {
 
 #[async_trait]
 pub(super) trait InteractiveShell: Send {
+    fn file_source(&self) -> Option<super::files::FileSource> {
+        None
+    }
     fn metrics_collector(&self) -> Option<std::sync::Arc<dyn super::metrics::MetricsCollector>> {
         None
     }
@@ -29,11 +32,17 @@ pub(super) type BoxedShell = Box<dyn InteractiveShell>;
 #[cfg(unix)]
 pub(super) struct MeteredShell {
     pub shell: BoxedShell,
+    pub working_directory: std::path::PathBuf,
     pub collector: std::sync::Arc<dyn super::metrics::MetricsCollector>,
 }
 #[cfg(unix)]
 #[async_trait]
 impl InteractiveShell for MeteredShell {
+    fn file_source(&self) -> Option<super::files::FileSource> {
+        Some(super::files::FileSource::Local(
+            self.working_directory.clone(),
+        ))
+    }
     fn metrics_collector(&self) -> Option<std::sync::Arc<dyn super::metrics::MetricsCollector>> {
         Some(self.collector.clone())
     }

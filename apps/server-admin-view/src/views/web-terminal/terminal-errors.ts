@@ -29,6 +29,14 @@ const terminalErrorCodes = new Set<TerminalErrorCode>([
   "upstream_unavailable",
   "resource_busy",
   "internal_error",
+  "file_service_unavailable",
+  "file_not_found",
+  "file_permission_denied",
+  "file_too_large",
+  "file_outcome_unknown",
+  "file_source_not_removed",
+  "file_entry_changed",
+  "file_partial_delete",
 ]);
 
 export type TerminalRequestError = {

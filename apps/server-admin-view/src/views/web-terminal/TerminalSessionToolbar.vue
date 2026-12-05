@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import LiveStatusBadge from "@/components/LiveStatusBadge.vue";
 import {
+  FolderOpen,
   LoaderCircle,
   MonitorUp,
   Pencil,
@@ -33,6 +34,9 @@ defineProps<{
   isRenamingSession: boolean;
   keepTerminalFocused: (event: Event) => void;
   openRenameDialog: () => void;
+  filesAvailable: boolean;
+  filesOpen: boolean;
+  toggleFiles: () => void;
   openSendDialog: () => void;
   openTargetDrawer: () => void;
   reconnectSession: () => Promise<void> | void;
@@ -135,6 +139,20 @@ const { t } = useI18n();
         >
           <Send class="h-4 w-4" />
           <span class="sr-only">{{ t("admin.webTerminal.send") }}</span>
+        </Button>
+        <Button
+          v-if="selectedSession"
+          id="terminal-files-trigger"
+          :variant="filesOpen ? 'secondary' : 'outline'"
+          size="icon-sm"
+          class="rounded-lg border-border/70 shadow-none"
+          :disabled="!filesAvailable"
+          :aria-pressed="filesOpen"
+          :aria-label="t('admin.webTerminal.files.title')"
+          :title="t('admin.webTerminal.files.title')"
+          @click="toggleFiles"
+        >
+          <FolderOpen class="h-4 w-4" />
         </Button>
       </div>
 

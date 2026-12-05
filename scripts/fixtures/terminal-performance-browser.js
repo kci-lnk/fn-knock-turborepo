@@ -3,6 +3,7 @@ import { useTerminalEmulator } from "/src/views/web-terminal/useTerminalEmulator
 import { useTerminalInputQueue } from "/src/views/web-terminal/useTerminalInputQueue.ts";
 import { useTerminalAttachment } from "/src/views/web-terminal/useTerminalAttachment.ts";
 import { TerminalAPI } from "/src/lib/api/terminal.ts";
+import { TerminalFilesAPI } from "/src/lib/api/terminal-files.ts";
 import { ensureGhostty } from "/src/views/web-terminal/terminal-runtime.ts";
 import { bindTerminalRenderCache } from "/src/views/web-terminal/terminal-render-cache.ts";
 
@@ -140,6 +141,128 @@ createApp({
           samples.length = 0;
           await controller.attach(session);
           attachment.value = controller.attachment.value;
+        },
+        async verifyFileOperations(directory) {
+          const current = controller.attachment.value;
+          const context = { ...current, targetId: sshTarget?.id ?? "local" };
+          const signal = AbortSignal.timeout(15_000);
+          const payload = new File(
+            [new Uint8Array([0, 1, 13, 255])],
+            "中文 report.bin",
+          );
+          const command = async (request) => {
+            const result = await TerminalFilesAPI.command(
+              context,
+              request,
+              signal,
+            );
+            if (result.items.some((item) => item.errorCode)) {
+              throw new Error(JSON.stringify(result.items));
+            }
+          };
+          const list = async (path) =>
+            (await TerminalFilesAPI.list(context, path, signal)).entries;
+          const names = (entries) =>
+            entries.map(({ path, revision }) => ({ path, revision }));
+          await command({
+            action: "createDirectory",
+            directory,
+            name: "archive",
+          });
+          await TerminalFilesAPI.upload(
+            context,
+            directory,
+            payload,
+            payload.name,
+            signal,
+            () => {},
+          );
+          await TerminalFilesAPI.upload(
+            context,
+            directory,
+            payload,
+            "second.bin",
+            signal,
+            () => {},
+          );
+          const initial = await list(directory);
+          const archive = initial.find(
+            (entry) => entry.kind === "directory",
+          ).path;
+          const files = initial.filter(({ kind }) => kind === "file");
+          const original = files.find(({ name }) => name === payload.name);
+          const conflict = await TerminalFilesAPI.upload(
+            context,
+            directory,
+            payload,
+            payload.name,
+            signal,
+            () => {},
+          ).then(
+            () => "",
+            (error) => error.response?.data?.errorCode,
+          );
+          const downloaded = await fetch(
+            TerminalFilesAPI.downloadUrl(context, original.path),
+            { signal },
+          );
+          if (!downloaded.ok) throw new Error(await downloaded.text());
+          const bytes = Array.from(
+            new Uint8Array(await downloaded.arrayBuffer()),
+          );
+          await command({
+            action: "copy",
+            directory: archive,
+            sources: names(files),
+          });
+          const link = initial.find(({ kind }) => kind === "link");
+          await command({
+            action: "copy",
+            directory: archive,
+            sources: names([link]),
+          });
+          const copied = await list(archive);
+          if (
+            copied.length !== 3 ||
+            !copied.some(({ kind }) => kind === "link")
+          ) {
+            throw new Error("both files and the symbolic link must be copied");
+          }
+          const folder = initial.find(({ kind }) => kind === "directory");
+          const refreshedFolder = (await list(directory)).find(
+            ({ path }) => path === folder.path,
+          );
+          await command({
+            action: "rename",
+            name: "moved",
+            sources: names([refreshedFolder]),
+          });
+          const moved = (await list(directory)).find(
+            ({ name }) => name === "moved",
+          );
+          await command({
+            action: "createDirectory",
+            directory: moved.path,
+            name: "originals",
+          });
+          await command({
+            action: "move",
+            directory: `${moved.path}/originals`,
+            sources: names(files),
+          });
+          if ((await list(directory)).some(({ kind }) => kind === "file")) {
+            throw new Error("cut-and-paste must remove the source files");
+          }
+          await command({
+            action: "delete",
+            sources: names(await list(directory)),
+          });
+          return {
+            bytes,
+            disposition: downloaded.headers.get("content-disposition"),
+            conflict,
+            remaining: await list(directory),
+          };
         },
         async stopBackend() {
           const id = controller.sessionId.value;

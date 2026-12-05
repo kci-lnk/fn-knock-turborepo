@@ -280,6 +280,7 @@ pub(super) async fn open_shell(
     use portable_pty::{PtySize, native_pty_system};
 
     let progress = progress.cloned();
+    let working_directory = descriptor.working_directory.clone();
     let shell = tokio::task::spawn_blocking(move || {
         emit_progress(progress.as_ref(), SessionPhase::OpeningPty);
         let pair = native_pty_system()
@@ -318,6 +319,7 @@ pub(super) async fn open_shell(
     })??;
     Ok(Box::new(super::shell::MeteredShell {
         shell,
+        working_directory,
         collector: std::sync::Arc::new(super::metrics::LocalCollector),
     }))
 }

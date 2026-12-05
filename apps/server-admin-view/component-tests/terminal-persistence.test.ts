@@ -424,6 +424,9 @@ describe("session persistence", () => {
     const wrapper = mount(TerminalSessionToolbar, {
       props: {
         connectionState: "connected",
+        filesAvailable: false,
+        filesOpen: false,
+        toggleFiles: vi.fn(),
         canClaimControl: false,
         claimControl: vi.fn(),
         createSession: vi.fn(),

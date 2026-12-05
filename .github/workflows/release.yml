@@ -857,13 +857,19 @@ jobs:
         run: |
           mkdir -p dist/security-audit
           scan_args=("${IMAGE_REF}")
+          scan_mounts=()
           if [ "${EVENT_NAME}" = workflow_dispatch ]; then
-            scan_args=(--input "/input/fn-knock-${IMAGE_ARCH}.tar")
+            oci_layout="$(mktemp -d "${RUNNER_TEMP}/fn-knock-oci.XXXXXXXX")"
+            trap 'rm -rf -- "${oci_layout}"' EXIT
+            tar -xf "/tmp/fn-knock-${IMAGE_ARCH}.tar" -C "${oci_layout}"
+            test -s "${oci_layout}/index.json"
+            scan_mounts=(-v "${oci_layout}:/image:ro")
+            scan_args=(--input /image)
           fi
           docker run --rm \
             -v "${PWD}/dist/security-audit:/reports" \
-            -v /tmp:/input:ro \
             -v "${HOME}/.docker:/root/.docker:ro" \
+            "${scan_mounts[@]}" \
             aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c \
             image --platform "${IMAGE_PLATFORM}" --timeout 15m --no-progress --scanners vuln --pkg-types os --severity HIGH,CRITICAL \
             --db-repository ghcr.io/aquasecurity/trivy-db:2 \

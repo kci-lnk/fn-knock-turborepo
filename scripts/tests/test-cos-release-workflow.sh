@@ -56,6 +56,10 @@ printf '%s\n' "${scan_block}" | grep -Fq 'IMAGE_PLATFORM: ${{ matrix.platform }}
   fail "container scan must select the built architecture"
 printf '%s\n' "${scan_block}" | grep -Fq 'image --platform "${IMAGE_PLATFORM}"' ||
   fail "Trivy must scan the target platform instead of the runner platform"
+printf '%s\n' "${scan_block}" | grep -Fq 'tar -xf "/tmp/fn-knock-${IMAGE_ARCH}.tar" -C "${oci_layout}"' ||
+  fail "the dry-run OCI archive must be extracted before scanning"
+printf '%s\n' "${scan_block}" | grep -Fq 'scan_args=(--input /image)' ||
+  fail "Trivy must read the extracted OCI image layout"
 
 job_needs() {
   local job="$1"

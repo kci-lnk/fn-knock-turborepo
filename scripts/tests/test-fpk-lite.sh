@@ -135,7 +135,9 @@ assert_file_contains scripts/fn-knock-lite-sync-go-grpc.sh \
 assert_file_contains scripts/fn-knock-lite-sync-go-grpc.sh \
   'FN_KNOCK_LITE_GRPC_SYNC_GO_COMPLETED'
 assert_tree_does_not_contain package.json 'fn-knock:fpk-docker'
-assert_tree_does_not_contain .github/workflows 'fn-knock-lite'
+assert_file_contains .github/workflows/release.yml 'FN_KNOCK_APP_NAME=fn-knock-lite'
+assert_file_contains .github/workflows/release.yml 'release-fpk-lite-runtime'
+assert_tree_does_not_contain .github/workflows/ci.yml 'FPK_DEVELOPER_KEY'
 
 FAKE_BIN="${WORK_DIR}/bin"
 SYNC_LOG="${WORK_DIR}/grpc-sync.log"
@@ -163,14 +165,10 @@ EOF
   fail "nested Lite build/deploy entrypoints must synchronize the Go gRPC contract exactly once"
 assert_file_contains "${SYNC_LOG}" 'scripts/sync-go-grpc-contract\.sh'
 
-for release_file in \
-  scripts/fn-knock-package-fpk.sh \
-  scripts/fn-knock-assemble-release.sh \
-  scripts/release-preflight.sh \
-  scripts/fn-knock-release-finalize.mjs; do
-  [ -f "${release_file}" ] || fail "release isolation check target is missing: ${release_file}"
-  assert_tree_does_not_contain "${release_file}" 'fn-knock-lite'
-done
+assert_file_contains scripts/fn-knock-assemble-release.sh 'FN_KNOCK_APP_NAME=fn-knock-lite'
+assert_file_contains scripts/fn-knock-release-finalize.mjs 'fn-knock-lite-.*-fnos-amd64\.fpk'
+assert_file_contains scripts/fn-knock-release-finalize.mjs 'fn-knock-lite-.*-fnos-arm64\.fpk'
+assert_tree_does_not_contain scripts/update-moo-index.mjs 'fn-knock-lite'
 
 assert_fpk_has_no_container_paths apps/fn-knock-lite/dist/fn-knock-lite-amd64.fpk
 assert_fpk_has_no_container_paths apps/fn-knock-lite/dist/fn-knock-lite-arm64.fpk

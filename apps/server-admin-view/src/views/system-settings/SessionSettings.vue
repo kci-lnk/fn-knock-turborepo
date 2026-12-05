@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useId } from "vue";
 import { useI18n } from "vue-i18n";
-import { ChevronRight, Clock3 } from "lucide-vue-next";
+import { ChevronRight } from "lucide-vue-next";
 import {
   Card,
   CardContent,
@@ -9,7 +9,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import SessionAccessPolicyPanel from "./session-settings/SessionAccessPolicyPanel.vue";
 import SessionSettingsActions from "./session-settings/SessionSettingsActions.vue";
@@ -39,40 +38,22 @@ const {
     </CardHeader>
 
     <CardContent class="divide-y border-t p-0">
-      <div class="px-6 py-5">
-        <Button
-          as-child
-          variant="outline"
-          class="h-auto w-full justify-between gap-3 bg-muted/20 px-4 py-3 text-left"
+      <RouterLink
+        :to="{ name: 'SessionExpirationSettings' }"
+        class="flex items-center justify-between gap-4 px-6 py-4 transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      >
+        <span class="min-w-0 text-base font-medium">
+          {{ t("admin.sessionSettings.expirationMode") }}
+        </span>
+        <span
+          class="flex max-w-[55%] items-center gap-2 text-right text-sm text-muted-foreground"
         >
-          <RouterLink :to="{ name: 'SessionExpirationSettings' }">
-            <span class="flex min-w-0 flex-1 items-center gap-3">
-              <span
-                class="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/40"
-              >
-                <Clock3
-                  class="size-4 text-muted-foreground"
-                  aria-hidden="true"
-                />
-              </span>
-              <span class="min-w-0 space-y-1 whitespace-normal">
-                <span class="block text-sm font-medium">{{
-                  t("admin.sessionSettings.expirationMode")
-                }}</span>
-                <span
-                  v-if="expirationSummary"
-                  class="block text-xs font-normal text-muted-foreground"
-                  >{{ expirationSummary }}</span
-                >
-              </span>
-            </span>
-            <ChevronRight
-              class="size-4 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
-          </RouterLink>
-        </Button>
-      </div>
+          <span v-if="expirationSummary" class="min-w-0">
+            {{ expirationSummary }}
+          </span>
+          <ChevronRight class="size-4 shrink-0" aria-hidden="true" />
+        </span>
+      </RouterLink>
 
       <div v-if="isLoading && showLoadingSkeleton" class="space-y-4 p-6">
         <Skeleton class="h-6 w-1/3" />

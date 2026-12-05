@@ -88,6 +88,10 @@ function validateContract(openapiPath) {
     ],
     ["post /api/admin/terminal/attachments/{id}/files/upload", null],
     ["get /api/admin/terminal/attachments/{id}/files/download", null],
+    [
+      "post /api/admin/terminal/attachments/{id}/files/archive",
+      "TerminalFileArchive",
+    ],
     ["post /api/admin/terminal/attachments/{id}/input", "InputRequest"],
     ["post /api/admin/terminal/attachments/{id}/resize", "ResizeRequest"],
     [

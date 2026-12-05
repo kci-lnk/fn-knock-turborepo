@@ -1,3 +1,4 @@
+mod archive;
 mod backend;
 mod http;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -92,6 +93,14 @@ enum FileAction {
 struct FileSelection {
     path: String,
     revision: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+struct TerminalFileArchive {
+    generation: u64,
+    directory: String,
+    sources: Vec<FileSelection>,
 }
 
 #[derive(Deserialize, ToSchema)]

@@ -1,4 +1,8 @@
-import { createApp, h, onMounted, ref } from "vue";
+import { computed, createApp, h, nextTick, onMounted, ref } from "vue";
+import { createFnKnockI18n } from "@fn-knock/i18n/vue/admin";
+import "/src/assets/index.css";
+import TerminalFilesPanel from "/src/views/web-terminal/TerminalFilesPanel.vue";
+import { useTerminalFiles } from "/src/views/web-terminal/useTerminalFiles.ts";
 import { useTerminalEmulator } from "/src/views/web-terminal/useTerminalEmulator.ts";
 import { useTerminalInputQueue } from "/src/views/web-terminal/useTerminalInputQueue.ts";
 import { useTerminalAttachment } from "/src/views/web-terminal/useTerminalAttachment.ts";
@@ -31,6 +35,14 @@ createApp({
       onReset: () => emulator.clearTerminal(),
       onSessionState() {},
     });
+    const files = useTerminalFiles(
+      computed(() => {
+        const current = controller.attachment.value;
+        return current
+          ? { ...current, targetId: sshTarget?.id ?? "local" }
+          : null;
+      }),
+    );
     const queue = useTerminalInputQueue({
       activeAttachment: attachment,
       connectionState: ref("connected"),
@@ -141,6 +153,14 @@ createApp({
           samples.length = 0;
           await controller.attach(session);
           attachment.value = controller.attachment.value;
+        },
+        async openFiles(path) {
+          files.open.value = true;
+          await nextTick();
+          if (!(await files.load(path))) throw new Error("file listing failed");
+        },
+        closeFiles() {
+          files.open.value = false;
         },
         async verifyFileOperations(directory) {
           const current = controller.attachment.value;
@@ -350,7 +370,25 @@ createApp({
             ref: emulator.terminalMountRef,
             style: "width:100%;height:100%",
           }),
+          files.open.value
+            ? h(
+                "div",
+                {
+                  class:
+                    "@container/files fixed inset-y-0 left-0 z-10 w-[min(100vw,30rem)]",
+                },
+                [
+                  h(TerminalFilesPanel, {
+                    controller: files,
+                    target: "File fixture",
+                    identity: "Loopback",
+                  }),
+                ],
+              )
+            : null,
         ],
       );
   },
-}).mount("#app");
+})
+  .use(await createFnKnockI18n({ defaultLocale: "en" }))
+  .mount("#app");

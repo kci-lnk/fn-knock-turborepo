@@ -9,7 +9,7 @@ use std::{
 
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, Stat};
 
-use super::backend::{Reader, Writer};
+use super::backend::{DirectoryEntryReadError, Reader, Writer};
 use super::{EntryKind, FileEntry, child_path};
 
 pub(super) async fn entry(path: &str) -> io::Result<FileEntry> {
@@ -26,7 +26,11 @@ pub(super) async fn entry(path: &str) -> io::Result<FileEntry> {
     .await
 }
 
-pub(super) async fn entries(path: &str, limit: usize) -> io::Result<Vec<FileEntry>> {
+pub(super) async fn entries(
+    path: &str,
+    limit: usize,
+    allow_missing: bool,
+) -> io::Result<Vec<FileEntry>> {
     let path = path.to_string();
     blocking(move || {
         let directory = open_directory(&path)?;
@@ -52,8 +56,17 @@ pub(super) async fn entries(path: &str, limit: usize) -> io::Result<Vec<FileEntr
             }
             match fs::statat(&directory, name, AtFlags::SYMLINK_NOFOLLOW) {
                 Ok(metadata) => entries.push(file_entry(&child_path(&path, name), name, metadata)),
-                Err(rustix::io::Errno::NOENT) => continue,
-                Err(error) => return Err(error.into()),
+                Err(rustix::io::Errno::NOENT) if allow_missing => continue,
+                Err(error) => {
+                    let cause = io::Error::from(error);
+                    return Err(io::Error::new(
+                        cause.kind(),
+                        DirectoryEntryReadError {
+                            path: child_path(&path, name),
+                            cause,
+                        },
+                    ));
+                }
             }
             if entries.len() > limit {
                 return Err(io::Error::new(

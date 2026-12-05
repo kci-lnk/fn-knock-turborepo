@@ -1,14 +1,24 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
+  ArrowDown,
+  ArrowDownUp,
   ArrowUp,
+  Check,
+  Copy,
+  CornerDownLeft,
+  Download,
   File,
+  FileArchive,
   Folder,
   Link2,
   LoaderCircle,
   MoreHorizontal,
+  Pencil,
   RefreshCcw,
+  Scissors,
+  Trash2,
   Upload,
   X,
 } from "lucide-vue-next";
@@ -17,7 +27,6 @@ import {
   Breadcrumb,
   BreadcrumbItem,
   BreadcrumbList,
-  BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -38,6 +47,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
+import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -69,6 +79,7 @@ const {
   listingError,
   selected,
   selectedEntries,
+  showCheckboxes,
   issues,
   successes,
   completedItems,
@@ -76,6 +87,7 @@ const {
   availableClipboard,
   load,
   setSelected,
+  setCheckboxes,
   setClipboard,
   clearClipboard,
   command,
@@ -86,20 +98,66 @@ const {
   remove,
   rename,
   download,
+  archive,
 } = props.controller;
 const input = ref<HTMLInputElement>();
 const pathInput = ref("");
 const pathEditing = ref(false);
+const id = useId();
+const renameDraft = ref<{
+  entry: TerminalFileEntry;
+  name: string;
+  error: string;
+}>();
+const menuPath = ref<string>();
+const menuReference = shallowRef<{ getBoundingClientRect: () => DOMRect }>();
 const nameInput = ref("");
 const dialog = ref<
   | { kind: "create" }
-  | { kind: "rename"; entry: TerminalFileEntry }
   | { kind: "retry"; issue: TerminalFileIssue }
   | { kind: "delete"; entries: TerminalFileEntry[] }
   | null
 >(null);
 
-const displayedEntries = computed(() => listing.value?.entries ?? []);
+const sortColumns = [
+  { key: "name", class: "min-w-0" },
+  { key: "size", class: "hidden w-16 @xs/files:table-cell" },
+  { key: "modified", class: "hidden w-[7rem] @sm/files:table-cell" },
+] as const;
+type SortField = (typeof sortColumns)[number]["key"];
+const sortField = ref<SortField>("name");
+const sortDescending = ref(false);
+const sortDirection = computed(() =>
+  sortDescending.value ? "descending" : "ascending",
+);
+const collator = computed(
+  () => new Intl.Collator(locale.value, { numeric: true }),
+);
+const displayedEntries = computed(() => {
+  const field = sortField.value;
+  const direction = sortDescending.value ? -1 : 1;
+  const byName = collator.value.compare;
+  return [...(listing.value?.entries ?? [])].sort((left, right) => {
+    const byKind =
+      Number(right.kind === "directory") - Number(left.kind === "directory");
+    if (byKind) return byKind;
+    if (field === "name") return direction * byName(left.name, right.name);
+    const first = left[field];
+    const second = right[field];
+    if (first == null || second == null) {
+      return (
+        Number(first == null) - Number(second == null) ||
+        byName(left.name, right.name)
+      );
+    }
+    return direction * (first - second) || byName(left.name, right.name);
+  });
+});
+
+function changeSort(field: SortField) {
+  sortDescending.value = field === sortField.value && !sortDescending.value;
+  sortField.value = field;
+}
 const selectionState = computed(() =>
   selected.value.size > 0 &&
   selected.value.size === displayedEntries.value.length
@@ -121,28 +179,31 @@ const crumbs = computed(() => {
     })),
   ];
 });
-const validName = computed(
-  () =>
-    !!nameInput.value &&
-    nameInput.value !== "." &&
-    nameInput.value !== ".." &&
-    !nameInput.value.includes("/") &&
-    !nameInput.value.includes("\0") &&
-    new TextEncoder().encode(nameInput.value).length <= 255,
-);
+const isValidName = (name: string) =>
+  !!name &&
+  name !== "." &&
+  name !== ".." &&
+  !name.includes("/") &&
+  !name.includes("\0") &&
+  new TextEncoder().encode(name).length <= 255;
+const validName = computed(() => isValidName(nameInput.value));
 
+function clearEditors() {
+  pathEditing.value = false;
+  renameDraft.value = undefined;
+  dialog.value = null;
+  menuPath.value = undefined;
+  menuReference.value = undefined;
+}
+
+watch(() => props.target, clearEditors);
 watch(
   () => listing.value?.path,
   (path) => {
-    pathInput.value = path ?? "";
-    if (!path) dialog.value = null;
-  },
-);
-watch(
-  () => props.target,
-  () => {
-    dialog.value = null;
-    pathEditing.value = false;
+    if (!path) clearEditors();
+    renameDraft.value = undefined;
+    menuPath.value = undefined;
+    menuReference.value = undefined;
   },
 );
 
@@ -154,20 +215,18 @@ function selectAll(value: boolean | "indeterminate") {
 }
 
 async function goToPath() {
-  if (operation.value) return;
-  if (pathInput.value.startsWith("/")) {
-    pathEditing.value = false;
-    await load(pathInput.value);
-  }
+  if (
+    listingLoading.value ||
+    operation.value ||
+    !pathInput.value.startsWith("/")
+  )
+    return;
+  if (await load(pathInput.value)) await closePathEditor();
 }
 
 function beginDialog(value: NonNullable<typeof dialog.value>) {
   nameInput.value =
-    value.kind === "rename"
-      ? value.entry.name
-      : value.kind === "retry"
-        ? (value.issue.path.split("/").pop() ?? "")
-        : "";
+    value.kind === "retry" ? (value.issue.path.split("/").pop() ?? "") : "";
   dialog.value = value;
 }
 
@@ -189,9 +248,6 @@ async function submit() {
           name: nameInput.value,
           directory,
         });
-      break;
-    case "rename":
-      await rename(current.entry, nameInput.value);
       break;
     case "retry":
       await current.issue.retry?.(nameInput.value);
@@ -277,6 +333,8 @@ function errorMessage(code: string) {
       return text("permissionDenied");
     case "file_too_large":
       return text("tooLarge");
+    case "file_unsupported_type":
+      return text("unsupportedArchiveEntry");
     case "file_outcome_unknown":
       return text("outcomeUnknown");
     case "file_partial_delete":
@@ -299,22 +357,148 @@ function errorMessage(code: string) {
   }
 }
 
-function downloadFile(entry: TerminalFileEntry) {
-  const url = download(entry);
-  if (!url) return;
+function startDownload(url: string, name: string) {
   const link = document.createElement("a");
   link.href = url;
-  link.download = entry.name;
+  link.download = name;
   document.body.append(link);
   link.click();
   link.remove();
 }
 
+function downloadFile(entry: TerminalFileEntry) {
+  const url = download(entry);
+  if (url) startDownload(url, entry.name);
+}
+
+async function downloadZip(entries: TerminalFileEntry[]) {
+  const blob = await archive(entries);
+  if (!blob) return;
+  const url = URL.createObjectURL(blob);
+  startDownload(url, "files.zip");
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
 async function editPath() {
-  pathInput.value = listing.value?.path ?? "";
+  pathInput.value = listing.value?.path ?? "/";
   pathEditing.value = true;
   await nextTick();
-  document.getElementById("terminal-files-path")?.focus();
+  const field = document.getElementById(id + "-path");
+  if (field instanceof HTMLInputElement) {
+    field.focus();
+    field.select();
+  }
+}
+
+async function closePathEditor() {
+  pathEditing.value = false;
+  await nextTick();
+  document.getElementById(id + "-edit-path")?.focus();
+}
+
+const actionsId = (path: string) => id + "-actions-" + encodeURIComponent(path);
+const renameId = (path: string) => id + "-rename-" + encodeURIComponent(path);
+const isModifierClick = (event: MouseEvent) =>
+  event.button === 0 && (event.metaKey || event.ctrlKey);
+
+function toggleRow(entry: TerminalFileEntry, event: MouseEvent) {
+  if (blocked.value || !isModifierClick(event)) return;
+  if (
+    event.target instanceof Element &&
+    event.target.closest("input, form, button, [role=checkbox]")
+  )
+    return;
+  event.preventDefault();
+  setSelected(entry.path, !selected.value.has(entry.path));
+}
+
+function openDirectory(entry: TerminalFileEntry, event: MouseEvent) {
+  if (isModifierClick(event)) {
+    event.preventDefault();
+    setSelected(entry.path, !selected.value.has(entry.path));
+  } else {
+    void load(entry.path);
+  }
+}
+
+function menuTargets(entry: TerminalFileEntry) {
+  return selected.value.has(entry.path) ? selectedEntries.value : [entry];
+}
+
+function setMenuOpen(path: string, open: boolean) {
+  if (open) {
+    menuPath.value = path;
+    menuReference.value = undefined;
+  } else if (menuPath.value === path) {
+    menuPath.value = undefined;
+    menuReference.value = undefined;
+  }
+}
+
+function openRowMenu(entry: TerminalFileEntry, event: MouseEvent) {
+  if (blocked.value || renameDraft.value?.entry.path === entry.path) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const { clientX, clientY } = event;
+  menuReference.value =
+    clientX || clientY
+      ? { getBoundingClientRect: () => new DOMRect(clientX, clientY, 0, 0) }
+      : undefined;
+  menuPath.value = entry.path;
+}
+
+async function focusRename() {
+  await nextTick();
+  const draft = renameDraft.value;
+  if (!draft) return;
+  const field = document.getElementById(renameId(draft.entry.path));
+  if (field instanceof HTMLInputElement) {
+    field.focus();
+    const extension =
+      draft.entry.kind === "file" ? field.value.lastIndexOf(".") : -1;
+    field.setSelectionRange(0, extension > 0 ? extension : field.value.length);
+  }
+}
+
+function beginRename(entry: TerminalFileEntry) {
+  renameDraft.value = { entry, name: entry.name, error: "" };
+  void focusRename();
+}
+
+function keepRenameFocus(event: Event, path: string) {
+  if (renameDraft.value?.entry.path === path) {
+    event.preventDefault();
+    void focusRename();
+  }
+}
+
+async function closeRename(focusPath: string) {
+  renameDraft.value = undefined;
+  await nextTick();
+  (
+    document.querySelector<HTMLElement>(
+      "[data-file-actions=" + JSON.stringify(actionsId(focusPath)) + "]",
+    ) ?? document.getElementById(id + "-edit-path")
+  )?.focus();
+}
+
+async function submitRename() {
+  const draft = renameDraft.value;
+  if (!draft || blocked.value || !isValidName(draft.name)) return;
+  if (draft.name === draft.entry.name) {
+    await closeRename(draft.entry.path);
+    return;
+  }
+  draft.error = await rename(draft.entry, draft.name);
+  if (renameDraft.value !== draft) return;
+  if (!draft.error) {
+    const newPath =
+      draft.entry.path.slice(0, -draft.entry.name.length) + draft.name;
+    await closeRename(newPath);
+  } else {
+    await nextTick();
+    document.getElementById(renameId(draft.entry.path))?.focus();
+  }
 }
 </script>
 
@@ -349,31 +533,39 @@ async function editPath() {
     </header>
 
     <div class="shrink-0 space-y-2 border-b border-border/70 px-3 py-2">
+      <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
       <form
         v-if="pathEditing"
         class="flex items-center gap-1"
         @submit.prevent="goToPath"
+        @keydown.esc.stop.prevent="closePathEditor"
       >
         <Input
-          id="terminal-files-path"
+          :id="id + '-path'"
           v-model="pathInput"
           class="h-8 min-w-0 text-xs"
           :aria-label="text('path')"
           placeholder="/"
+          :readonly="listingLoading"
+          :aria-invalid="!!listingError"
           required
         />
         <Button
-          size="sm"
+          size="icon-sm"
           type="submit"
-          :disabled="!pathInput.startsWith('/') || !!operation"
-          >{{ text("go") }}</Button
-        >
+          :aria-label="text('go')"
+          :title="text('go')"
+          :disabled="
+            !pathInput.startsWith('/') || listingLoading || !!operation
+          "
+          ><CornerDownLeft class="size-4"
+        /></Button>
         <Button
           variant="ghost"
           size="icon-sm"
           type="button"
           :aria-label="text('close')"
-          @click="pathEditing = false"
+          @click="closePathEditor"
           ><X class="size-4"
         /></Button>
       </form>
@@ -398,14 +590,29 @@ async function editPath() {
               <BreadcrumbSeparator v-if="index" class="shrink-0" />
               <BreadcrumbItem
                 class="min-w-0 overflow-hidden"
-                :class="item.path === listing?.path ? 'flex-1' : 'max-w-[42%]'"
+                :class="
+                  item.path === (listing?.path ?? '/')
+                    ? 'flex-1'
+                    : 'max-w-[42%]'
+                "
               >
-                <BreadcrumbPage
-                  v-if="item.path === listing?.path"
-                  class="block min-w-0 truncate"
+                <Button
+                  v-if="item.path === (listing?.path ?? '/')"
+                  :id="id + '-edit-path'"
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  class="group h-8 w-full min-w-0 justify-start gap-1.5 px-1.5 text-xs hover:bg-muted focus-visible:bg-muted"
+                  :disabled="listingLoading || !!operation"
                   :title="item.path"
-                  >{{ item.name }}</BreadcrumbPage
+                  :aria-label="text('editPath', { path: item.path })"
+                  @click="editPath"
                 >
+                  <span class="min-w-0 truncate">{{ item.name }}</span>
+                  <Pencil
+                    class="size-3 shrink-0 text-muted-foreground group-hover:text-foreground group-focus-visible:text-foreground"
+                  />
+                </Button>
                 <Button
                   v-else
                   variant="link"
@@ -421,15 +628,6 @@ async function editPath() {
             </template>
           </BreadcrumbList>
         </Breadcrumb>
-        <Button
-          variant="ghost"
-          size="sm"
-          class="h-8 shrink-0 text-xs"
-          :disabled="!!operation"
-          :title="listing?.path || text('path')"
-          @click="editPath"
-          >{{ text("path") }}</Button
-        >
         <Button
           variant="ghost"
           size="icon-sm"
@@ -464,6 +662,49 @@ async function editPath() {
           @click="beginDialog({ kind: 'create' })"
           >{{ text("newDirectory") }}</Button
         >
+        <div class="ml-auto flex items-center gap-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger as-child>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                class="@sm/files:hidden"
+                :aria-label="text('sort')"
+                :title="text('sort')"
+                ><ArrowDownUp class="size-4"
+              /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                v-for="{ key } in sortColumns"
+                :key="key"
+                @select="changeSort(key)"
+              >
+                {{ text(key) }}
+                <component
+                  :is="sortDescending ? ArrowDown : ArrowUp"
+                  v-if="sortField === key"
+                  class="ml-auto size-4"
+                />
+                <span v-if="sortField === key" class="sr-only">{{
+                  text(sortDirection)
+                }}</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <label
+            class="flex min-h-8 cursor-pointer items-center gap-1.5 text-xs"
+            :for="id + '-multi-select'"
+          >
+            <Switch
+              :id="id + '-multi-select'"
+              :model-value="showCheckboxes"
+              :disabled="blocked"
+              @update:model-value="setCheckboxes"
+            />
+            {{ text("multiSelect") }}
+          </label>
+        </div>
       </div>
       <div
         v-if="availableClipboard"
@@ -493,6 +734,13 @@ async function editPath() {
         <span class="mr-1 text-xs text-muted-foreground">{{
           text("selected", { count: selectedEntries.length })
         }}</span>
+        <Button
+          variant="outline"
+          size="sm"
+          :disabled="blocked"
+          @click="downloadZip(selectedEntries)"
+          ><FileArchive class="size-4" />{{ text("downloadZip") }}</Button
+        >
         <Button
           variant="ghost"
           size="sm"
@@ -570,7 +818,7 @@ async function editPath() {
         class="flex min-w-0 items-start gap-2 py-1"
       >
         <div class="min-w-0 flex-1">
-          <p v-if="issue.path" class="truncate font-medium" :title="issue.path">
+          <p v-if="issue.path" class="break-all font-medium">
             {{ issue.path }}
           </p>
           <p class="text-destructive">{{ errorMessage(issue.code) }}</p>
@@ -601,7 +849,7 @@ async function editPath() {
       <Table class="table-fixed">
         <TableHeader>
           <TableRow>
-            <TableHead class="w-8 px-1">
+            <TableHead v-if="showCheckboxes" class="w-8 px-1">
               <Checkbox
                 :model-value="selectionState"
                 :disabled="blocked || !displayedEntries.length"
@@ -609,14 +857,28 @@ async function editPath() {
                 @update:model-value="selectAll"
               />
             </TableHead>
-            <TableHead class="px-1">{{ text("name") }}</TableHead>
             <TableHead
-              class="hidden w-16 px-1 text-right @xs/files:table-cell"
-              >{{ text("size") }}</TableHead
+              v-for="{ key, class: columnClass } in sortColumns"
+              :key="key"
+              :class="columnClass"
+              class="px-1"
+              :aria-sort="sortField === key ? sortDirection : undefined"
             >
-            <TableHead class="hidden w-[7rem] px-1 @sm/files:table-cell">{{
-              text("modified")
-            }}</TableHead>
+              <Button
+                variant="ghost"
+                size="sm"
+                class="h-8 w-full justify-start gap-1 px-0.5 text-xs"
+                :class="{ 'justify-end': key === 'size' }"
+                @click="changeSort(key)"
+              >
+                <span class="min-w-0 truncate">{{ text(key) }}</span>
+                <component
+                  :is="sortDescending ? ArrowDown : ArrowUp"
+                  v-if="sortField === key"
+                  class="size-3"
+                />
+              </Button>
+            </TableHead>
             <TableHead class="w-8 px-0"
               ><span class="sr-only">{{ text("actions") }}</span></TableHead
             >
@@ -627,8 +889,11 @@ async function editPath() {
             v-for="entry in displayedEntries"
             :key="entry.path"
             :data-state="selected.has(entry.path) ? 'selected' : undefined"
+            :aria-selected="selected.has(entry.path) ? true : undefined"
+            @click="toggleRow(entry, $event)"
+            @contextmenu="openRowMenu(entry, $event)"
           >
-            <TableCell class="px-1">
+            <TableCell v-if="showCheckboxes" class="px-1">
               <Checkbox
                 :model-value="selected.has(entry.path)"
                 :disabled="blocked"
@@ -637,14 +902,66 @@ async function editPath() {
               />
             </TableCell>
             <TableCell class="min-w-0 px-1 py-1.5">
+              <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
+              <form
+                v-if="renameDraft?.entry.path === entry.path"
+                class="space-y-1"
+                @submit.prevent="submitRename"
+                @keydown.esc.stop.prevent="
+                  !operation && closeRename(entry.path)
+                "
+              >
+                <div class="flex min-w-0 items-center gap-1">
+                  <Input
+                    :id="renameId(entry.path)"
+                    v-model="renameDraft.name"
+                    class="h-8 min-w-0 px-1.5 text-xs"
+                    :aria-label="text('rename')"
+                    :aria-invalid="!!renameDraft.error"
+                    :aria-describedby="
+                      renameDraft.error
+                        ? renameId(entry.path) + '-error'
+                        : undefined
+                    "
+                    :readonly="!!operation"
+                    @update:model-value="renameDraft.error = ''"
+                  />
+                  <Button
+                    type="submit"
+                    variant="ghost"
+                    size="icon-sm"
+                    :aria-label="text('save')"
+                    :title="text('save')"
+                    :disabled="blocked || !isValidName(renameDraft.name)"
+                    ><Check class="size-4"
+                  /></Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    :aria-label="t('common.cancel')"
+                    :disabled="!!operation"
+                    @click="closeRename(entry.path)"
+                    ><X class="size-4"
+                  /></Button>
+                </div>
+                <p
+                  v-if="renameDraft.error"
+                  :id="renameId(entry.path) + '-error'"
+                  class="break-words text-xs text-destructive"
+                  role="alert"
+                >
+                  {{ errorMessage(renameDraft.error) }}
+                </p>
+              </form>
               <Button
-                v-if="entry.kind === 'directory'"
+                v-else-if="entry.kind === 'directory'"
                 variant="ghost"
                 size="sm"
                 class="h-8 w-full min-w-0 justify-start gap-1.5 px-0 text-xs"
                 :title="entry.name"
                 :disabled="blocked"
-                @click="load(entry.path)"
+                @click.stop="openDirectory(entry, $event)"
               >
                 <Folder class="size-4 shrink-0 text-muted-foreground" /><span
                   class="truncate"
@@ -672,45 +989,107 @@ async function editPath() {
               >{{ date(entry.modified) }}</TableCell
             >
             <TableCell class="px-0">
-              <DropdownMenu>
+              <DropdownMenu
+                :open="menuPath === entry.path"
+                @update:open="setMenuOpen(entry.path, $event)"
+              >
                 <DropdownMenuTrigger as-child>
                   <Button
+                    :data-file-actions="actionsId(entry.path)"
                     variant="ghost"
                     size="icon-sm"
-                    :disabled="blocked"
+                    :disabled="
+                      blocked || renameDraft?.entry.path === entry.path
+                    "
                     :aria-label="text('entryActions', { name: entry.name })"
                     ><MoreHorizontal class="size-4"
                   /></Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
+                <DropdownMenuContent
+                  :align="menuReference ? 'start' : 'end'"
+                  :reference="menuReference"
+                  @close-auto-focus="keepRenameFocus($event, entry.path)"
+                >
                   <DropdownMenuItem
-                    v-if="entry.kind === 'file'"
+                    v-if="
+                      menuTargets(entry).length === 1 && entry.kind === 'file'
+                    "
                     @select="downloadFile(entry)"
-                    >{{ text("download") }}</DropdownMenuItem
+                    ><Download class="size-4" />{{
+                      text("download")
+                    }}</DropdownMenuItem
                   >
-                  <DropdownMenuItem @select="setClipboard('copy', [entry])">{{
-                    text("copy")
-                  }}</DropdownMenuItem>
-                  <DropdownMenuItem @select="setClipboard('move', [entry])">{{
-                    text("cut")
-                  }}</DropdownMenuItem>
                   <DropdownMenuItem
-                    @select="beginDialog({ kind: 'rename', entry })"
-                    >{{ text("rename") }}</DropdownMenuItem
+                    v-if="
+                      menuTargets(entry).length > 1 ||
+                      entry.kind === 'directory'
+                    "
+                    @select="downloadZip(menuTargets(entry))"
+                  >
+                    <FileArchive class="size-4" />
+                    {{
+                      menuTargets(entry).length > 1
+                        ? text("downloadZipCount", {
+                            count: menuTargets(entry).length,
+                          })
+                        : text("downloadZip")
+                    }}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    @select="setClipboard('copy', menuTargets(entry))"
+                  >
+                    <Copy class="size-4" />
+                    {{
+                      menuTargets(entry).length > 1
+                        ? text("copyCount", {
+                            count: menuTargets(entry).length,
+                          })
+                        : text("copy")
+                    }}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    @select="setClipboard('move', menuTargets(entry))"
+                  >
+                    <Scissors class="size-4" />
+                    {{
+                      menuTargets(entry).length > 1
+                        ? text("cutCount", { count: menuTargets(entry).length })
+                        : text("cut")
+                    }}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    v-if="menuTargets(entry).length === 1"
+                    @select="beginRename(entry)"
+                    ><Pencil class="size-4" />{{
+                      text("rename")
+                    }}</DropdownMenuItem
                   >
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     variant="destructive"
-                    @select="beginDialog({ kind: 'delete', entries: [entry] })"
-                    >{{ text("delete") }}</DropdownMenuItem
+                    @select="
+                      beginDialog({
+                        kind: 'delete',
+                        entries: menuTargets(entry),
+                      })
+                    "
                   >
+                    <Trash2 class="size-4" />
+                    {{
+                      menuTargets(entry).length > 1
+                        ? text("deleteCount", {
+                            count: menuTargets(entry).length,
+                          })
+                        : text("delete")
+                    }}
+                  </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             </TableCell>
           </TableRow>
           <TableEmpty
             v-if="!displayedEntries.length && !listingError"
-            :colspan="5"
+            :colspan="showCheckboxes ? 5 : 4"
           >
             <span v-if="listingLoading" class="inline-flex items-center gap-2"
               ><LoaderCircle class="size-4 animate-spin" />{{

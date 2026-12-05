@@ -15,7 +15,7 @@ use tokio::{
     sync::OnceCell,
 };
 
-use super::{EntryKind, FileEntry, child_path, valid_name};
+use super::{EntryKind, FileEntry, child_path, file_error, valid_name};
 use crate::system::terminal::{
     domain::{TerminalError, TerminalErrorCode, TerminalResult},
     ssh::HostKeyHandler,
@@ -30,6 +30,25 @@ macro_rules! local_operation {
         { Err(io::Error::new(ErrorKind::Unsupported, "local file operations are unavailable")) }
     }};
 }
+
+pub(super) const MAX_DIRECTORY_ENTRIES: usize = 20_000;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[derive(Debug)]
+pub(super) struct DirectoryEntryReadError {
+    pub(super) path: String,
+    pub(super) cause: io::Error,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl std::fmt::Display for DirectoryEntryReadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.cause.fmt(formatter)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl std::error::Error for DirectoryEntryReadError {}
 
 pub(super) type Reader = Box<dyn AsyncRead + Unpin + Send>;
 pub(super) type Writer = Box<dyn AsyncWrite + Unpin + Send>;
@@ -138,10 +157,37 @@ impl Backend {
     }
 
     pub(super) async fn entries(&self, directory: &str) -> io::Result<Vec<FileEntry>> {
-        const MAX_ENTRIES: usize = 20_000;
+        self.list_entries(directory, true).await
+    }
+
+    pub(super) async fn archive_entries(&self, directory: &str) -> TerminalResult<Vec<FileEntry>> {
+        self.list_entries(directory, false).await.map_err(|error| {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let path = error
+                .get_ref()
+                .and_then(|cause| cause.downcast_ref::<DirectoryEntryReadError>())
+                .map(|failure| failure.path.as_str())
+                .unwrap_or(directory);
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            let path = directory;
+
+            let path = path.to_owned();
+            file_error(error).with_file_path(path)
+        })
+    }
+
+    async fn list_entries(
+        &self,
+        directory: &str,
+        allow_missing: bool,
+    ) -> io::Result<Vec<FileEntry>> {
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let _ = allow_missing;
         let mut entries = Vec::new();
         match self {
-            Self::Local(_) => return local_operation!(entries(directory, MAX_ENTRIES)),
+            Self::Local(_) => {
+                return local_operation!(entries(directory, MAX_DIRECTORY_ENTRIES, allow_missing));
+            }
             Self::Ssh { session: sftp, .. } => {
                 let directory_entries = sftp.read_dir(directory).await.map_err(sftp_error)?;
                 for entry in directory_entries {
@@ -154,7 +200,7 @@ impl Backend {
                     }
                     let path = child_path(directory, &name);
                     entries.push(remote_entry(&path, &name, entry.metadata()));
-                    if entries.len() > MAX_ENTRIES {
+                    if entries.len() > MAX_DIRECTORY_ENTRIES {
                         return Err(io::Error::new(
                             ErrorKind::FileTooLarge,
                             "too many directory entries",

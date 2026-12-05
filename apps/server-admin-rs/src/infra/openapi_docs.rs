@@ -2348,6 +2348,13 @@ pub(crate) fn build_openapi_document() -> Value {
         "get",
         "application/octet-stream",
     );
+    insert_typed_binary_operation(
+        &mut paths,
+        &typed_terminal_runtime,
+        "/api/admin/terminal/attachments/{id}/files/archive",
+        "post",
+        "application/zip",
+    );
     insert_typed_enveloped_operation(
         &mut paths,
         &typed_terminal_runtime,
@@ -2468,6 +2475,7 @@ pub(crate) fn build_openapi_document() -> Value {
         ),
         ("post", "/api/admin/terminal/attachments/{id}/files/upload"),
         ("get", "/api/admin/terminal/attachments/{id}/files/download"),
+        ("post", "/api/admin/terminal/attachments/{id}/files/archive"),
         ("post", "/api/admin/terminal/attachments/{id}/input"),
         ("post", "/api/admin/terminal/attachments/{id}/resize"),
         ("post", "/api/admin/terminal/attachments/{id}/control"),

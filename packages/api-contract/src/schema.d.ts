@@ -6254,6 +6254,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/terminal/attachments/{id}/files/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 提交Web 终端归档
+         * @description 管理 Web 终端运行时能力和交互会话。。`POST /api/admin/terminal/attachments/{id}/files/archive` 用于提交操作或创建、更新服务状态；执行结果以响应中的数据和消息为准。 请求体字段、必填项和可选值请以 Swagger 展开的 schema 为准。 成功时返回附件或其他非 JSON 内容，媒体类型和下载文件名请查看响应定义。
+         */
+        post: operations["download_archive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/terminal/attachments/{id}/files/commands": {
         parameters: {
             query?: never;
@@ -13760,11 +13780,12 @@ export interface components {
             status: components["schemas"]["MetricsStatus"];
         };
         /** @enum {string} */
-        TerminalErrorCode: "feature_disabled" | "resource_busy" | "invalid_request" | "target_not_found" | "session_not_found" | "host_key_required" | "host_key_mismatch" | "authentication_failed" | "pty_rejected" | "session_limit_reached" | "session_lost" | "attachment_expired" | "controller_conflict" | "target_revision_conflict" | "local_terminal_unsupported" | "local_terminal_disabled" | "local_terminal_risk_acknowledgement_required" | "local_terminal_revision_conflict" | "local_shell_unavailable" | "local_pty_start_failed" | "connect_timeout" | "conflict" | "upstream_unavailable" | "file_service_unavailable" | "file_not_found" | "file_permission_denied" | "file_too_large" | "file_outcome_unknown" | "file_source_not_removed" | "file_entry_changed" | "file_partial_delete" | "internal_error";
+        TerminalErrorCode: "feature_disabled" | "resource_busy" | "invalid_request" | "target_not_found" | "session_not_found" | "host_key_required" | "host_key_mismatch" | "authentication_failed" | "pty_rejected" | "session_limit_reached" | "session_lost" | "attachment_expired" | "controller_conflict" | "target_revision_conflict" | "local_terminal_unsupported" | "local_terminal_disabled" | "local_terminal_risk_acknowledgement_required" | "local_terminal_revision_conflict" | "local_shell_unavailable" | "local_pty_start_failed" | "connect_timeout" | "conflict" | "upstream_unavailable" | "file_service_unavailable" | "file_not_found" | "file_permission_denied" | "file_too_large" | "file_unsupported_type" | "file_outcome_unknown" | "file_source_not_removed" | "file_entry_changed" | "file_partial_delete" | "internal_error";
         TerminalErrorEnvelope: {
             activeSessionCount?: number | null;
             confirmationToken?: string | null;
             errorCode: components["schemas"]["TerminalErrorCode"];
+            filePath?: string | null;
             message: string;
             success: boolean;
         };
@@ -13785,6 +13806,12 @@ export interface components {
         };
         /** @enum {string} */
         TerminalEventType: "output" | "status" | "control";
+        TerminalFileArchive: {
+            directory: string;
+            /** Format: int64 */
+            generation: number;
+            sources: components["schemas"]["FileSelection"][];
+        };
         TerminalFileCommand: {
             action: components["schemas"]["FileAction"];
             directory?: string | null;
@@ -29958,6 +29985,41 @@ export interface operations {
                     } & {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description 接口处理失败时返回标准错误信封；请结合 HTTP 状态、错误消息和服务日志排查。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalErrorEnvelope"];
+                };
+            };
+        };
+    };
+    download_archive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TerminalFileArchive"];
+            };
+        };
+        responses: {
+            /** @description 「提交Web 终端归档」成功，返回 ZIP 下载附件；请从 Content-Disposition 获取文件名。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
                 };
             };
             /** @description 接口处理失败时返回标准错误信封；请结合 HTTP 状态、错误消息和服务日志排查。 */

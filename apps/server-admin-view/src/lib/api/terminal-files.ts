@@ -1,9 +1,11 @@
+import { isAxiosError } from "axios";
 import type { components } from "@fn-knock/api-contract";
 import { adminApiBasePath, apiClient } from "./client";
 
 type Schemas = components["schemas"];
 
 export type TerminalFileEntry = Schemas["FileEntry"];
+type TerminalFileArchive = Schemas["TerminalFileArchive"];
 export type TerminalFileCommand = Schemas["TerminalFileCommand"];
 export type TerminalFileResult = Schemas["TerminalFileCommandResult"];
 export type TerminalFileListing = Schemas["TerminalFileListing"];
@@ -62,6 +64,32 @@ export const TerminalFilesAPI = {
       signal,
       onUploadProgress: ({ loaded }) => progress(loaded),
     });
+  },
+
+  async archive(
+    attachment: TerminalFileAttachment,
+    request: Omit<TerminalFileArchive, "generation">,
+    signal: AbortSignal,
+  ): Promise<Blob> {
+    try {
+      const { data } = await apiClient.post<Blob>(
+        route(attachment) + "/archive",
+        { ...request, generation: attachment.generation },
+        { responseType: "blob", signal },
+      );
+      return data;
+    } catch (error) {
+      if (isAxiosError(error) && error.response?.data instanceof Blob) {
+        const decoded = await error.response.data
+          .text()
+          .then((body) => JSON.parse(body) as unknown)
+          .catch(() => null);
+        if (decoded && typeof decoded === "object") {
+          error.response.data = decoded;
+        }
+      }
+      throw error;
+    }
   },
 
   downloadUrl(attachment: TerminalFileAttachment, path: string): string {

@@ -254,7 +254,7 @@ async fn ensure_absent(backend: &Backend, path: &str) -> TerminalResult<()> {
     }
 }
 
-fn changed() -> TerminalError {
+pub(super) fn changed() -> TerminalError {
     TerminalError::new(
         TerminalErrorCode::FileEntryChanged,
         "the source entry changed; refresh the directory",

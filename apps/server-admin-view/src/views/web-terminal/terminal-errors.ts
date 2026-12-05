@@ -33,6 +33,7 @@ const terminalErrorCodes = new Set<TerminalErrorCode>([
   "file_not_found",
   "file_permission_denied",
   "file_too_large",
+  "file_unsupported_type",
   "file_outcome_unknown",
   "file_source_not_removed",
   "file_entry_changed",
@@ -83,6 +84,11 @@ const getResponseData = (
     ? (responseData as Partial<TerminalErrorEnvelope> & Record<string, unknown>)
     : null;
 };
+
+export function extractTerminalFilePath(error: unknown): string {
+  const path = getResponseData(error)?.filePath;
+  return typeof path === "string" ? path : "";
+}
 
 export const extractTerminalErrorCode = (
   error: unknown,

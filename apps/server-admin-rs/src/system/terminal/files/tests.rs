@@ -248,3 +248,80 @@ async fn a_replaced_source_is_reported_instead_of_deleted() {
     );
     assert_eq!(fs::read(&path).await.unwrap(), b"replacement");
 }
+
+#[tokio::test]
+async fn archive_keeps_mixed_selection_and_empty_directories() {
+    use std::io::Read as _;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::create_dir_all(root.join("logs/empty")).await.unwrap();
+    fs::write(root.join("logs/latest.txt"), b"log")
+        .await
+        .unwrap();
+    fs::write(root.join("report.bin"), [0, 1, 255])
+        .await
+        .unwrap();
+
+    let directory = root.to_str().unwrap().to_owned();
+    let backend = Backend::Local(root);
+    let sources = vec![
+        selection(&backend, &child_path(&directory, "report.bin")).await,
+        selection(&backend, &child_path(&directory, "logs")).await,
+    ];
+    let (file, _slot) =
+        super::archive::prepare(backend, CancellationToken::new(), directory, sources)
+            .await
+            .unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    assert_eq!(zip.len(), 4);
+    assert!(zip.by_name("logs/empty/").unwrap().is_dir());
+    let mut report = Vec::new();
+    zip.by_name("report.bin")
+        .unwrap()
+        .read_to_end(&mut report)
+        .unwrap();
+    assert_eq!(report, [0, 1, 255]);
+    let mut log = String::new();
+    zip.by_name("logs/latest.txt")
+        .unwrap()
+        .read_to_string(&mut log)
+        .unwrap();
+    assert_eq!(log, "log");
+}
+
+#[tokio::test]
+async fn archive_stops_and_identifies_a_missing_or_unsupported_entry() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let directory = root.to_str().unwrap();
+    let path = child_path(directory, "report.bin");
+    fs::write(&path, b"report").await.unwrap();
+    let backend = Backend::Local(root.clone());
+    let missing = selection(&backend, &path).await;
+    fs::remove_file(&path).await.unwrap();
+
+    let error = super::archive::prepare(
+        backend,
+        CancellationToken::new(),
+        directory.into(),
+        vec![missing],
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, TerminalErrorCode::FileNotFound);
+    assert_eq!(error.file_path.as_deref(), Some(path.as_str()));
+
+    let nested = root.join("logs");
+    fs::create_dir(&nested).await.unwrap();
+    let link = nested.join("link");
+    std::os::unix::fs::symlink("../report.bin", &link).unwrap();
+    let backend = Backend::Local(root.clone());
+    let sources = vec![selection(&backend, nested.to_str().unwrap()).await];
+    let error =
+        super::archive::prepare(backend, CancellationToken::new(), directory.into(), sources)
+            .await
+            .unwrap_err();
+    assert_eq!(error.code, TerminalErrorCode::FileUnsupportedType);
+    assert_eq!(error.file_path.as_deref(), link.to_str());
+}

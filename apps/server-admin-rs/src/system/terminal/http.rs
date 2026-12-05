@@ -393,6 +393,8 @@ pub struct TerminalErrorEnvelope {
     pub active_session_count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confirmation_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_path: Option<String>,
 }
 
 pub(super) fn terminal_error(error: TerminalError) -> Response {
@@ -402,6 +404,7 @@ pub(super) fn terminal_error(error: TerminalError) -> Response {
         }
         TerminalErrorCode::FileTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         TerminalErrorCode::InvalidRequest
+        | TerminalErrorCode::FileUnsupportedType
         | TerminalErrorCode::HostKeyRequired
         | TerminalErrorCode::LocalTerminalUnsupported
         | TerminalErrorCode::LocalTerminalRiskAcknowledgementRequired => StatusCode::BAD_REQUEST,
@@ -441,6 +444,7 @@ pub(super) fn terminal_error(error: TerminalError) -> Response {
             message: error.message,
             active_session_count: error.active_session_count,
             confirmation_token: error.confirmation_token,
+            file_path: error.file_path,
         }),
     )
         .into_response();

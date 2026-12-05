@@ -456,6 +456,7 @@ pub enum TerminalErrorCode {
     FileNotFound,
     FilePermissionDenied,
     FileTooLarge,
+    FileUnsupportedType,
     FileOutcomeUnknown,
     FileSourceNotRemoved,
     FileEntryChanged,
@@ -479,6 +480,7 @@ pub struct TerminalError {
     pub message: String,
     pub active_session_count: Option<usize>,
     pub confirmation_token: Option<String>,
+    pub file_path: Option<String>,
 }
 
 impl TerminalError {
@@ -488,6 +490,7 @@ impl TerminalError {
             message: message.into(),
             active_session_count: None,
             confirmation_token: None,
+            file_path: None,
         }
     }
 
@@ -498,6 +501,11 @@ impl TerminalError {
 
     pub fn with_confirmation_token(mut self, token: String) -> Self {
         self.confirmation_token = Some(token);
+        self
+    }
+
+    pub(super) fn with_file_path(mut self, path: impl Into<String>) -> Self {
+        self.file_path = Some(path.into());
         self
     }
 

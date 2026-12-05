@@ -4,7 +4,15 @@
 // TERMINAL_TEST_SSH=1 also exercises a temporary loopback sshd (Unix, ssh-keygen required).
 // TERMINAL_TEST_FILES=1 verifies file operations on the selected runtime backends.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -21,6 +29,130 @@ const fixture = await readFile(
   new URL("./fixtures/terminal-performance-browser.js", import.meta.url),
   "utf8",
 );
+async function verifyFilesPanel(page, directory) {
+  const archiveDirectory = await mkdtemp(
+    join(tmpdir(), "terminal-zip-download-"),
+  );
+  const viewport = page.viewportSize();
+  try {
+    await mkdir(join(directory, "logs", "empty"), { recursive: true });
+    await writeFile(join(directory, "logs", "event.txt"), "event");
+    await writeFile(join(directory, "report.txt"), "report");
+    await writeFile(join(directory, "notes.txt"), "n");
+
+    await page.evaluate(
+      (path) => window.terminalPerf.openFiles(path),
+      directory,
+    );
+    const panel = page.getByRole("region", { name: "Files" });
+    const row = (name) => panel.getByRole("row").filter({ hasText: name });
+    const menuItem = (name) =>
+      page.getByRole("menuitem", { name, exact: true });
+
+    await panel.getByRole("button", { name: "Size", exact: true }).click();
+    assert.equal(
+      await panel
+        .getByRole("columnheader", { name: "Size" })
+        .getAttribute("aria-sort"),
+      "ascending",
+    );
+    assert.match(await panel.getByRole("row").nth(1).innerText(), /logs/);
+    assert.match(await panel.getByRole("row").nth(2).innerText(), /notes/);
+    await panel.getByRole("button", { name: "Size", exact: true }).click();
+    assert.match(await panel.getByRole("row").nth(2).innerText(), /report/);
+
+    const meta = process.platform === "darwin" ? "Meta" : "Control";
+    await row("report.txt")
+      .getByText("report.txt", { exact: true })
+      .click({ modifiers: [meta] });
+    await row("logs")
+      .getByRole("button", { name: "logs", exact: true })
+      .click({ modifiers: [meta] });
+    assert.equal(await panel.getByRole("checkbox").count(), 0);
+    await row("notes.txt").click({ button: "right" });
+    await menuItem("Rename").click();
+    const rename = panel.getByRole("textbox", { name: "Rename" });
+    await rename.waitFor();
+    assert.equal(
+      await rename.evaluate((field) => document.activeElement === field),
+      true,
+    );
+    await rename.fill("report.txt");
+    await rename.press("Enter");
+    await panel.getByText(/name conflicts/).waitFor();
+    await rename.press("Escape");
+    await row("notes.txt")
+      .getByRole("button", { name: /actions/i })
+      .click();
+    await menuItem("Rename").click();
+    await rename.fill("memo.txt");
+    await rename.press("Enter");
+    await row("memo.txt").waitFor();
+    await panel.getByText("Selected 2").waitFor();
+
+    await row("logs").click({ button: "right" });
+    const download = page.waitForEvent("download");
+    await menuItem("Download 2 items as ZIP").click();
+    const file = join(archiveDirectory, "files.zip");
+    await (await download).saveAs(file);
+    const entries = execFileSync("unzip", ["-Z", "-1", file], {
+      encoding: "utf8",
+    })
+      .trim()
+      .split("\n");
+    assert.deepEqual(entries.sort(), [
+      "logs/",
+      "logs/empty/",
+      "logs/event.txt",
+      "report.txt",
+    ]);
+    assert.equal(
+      execFileSync("unzip", ["-p", file, "logs/event.txt"], {
+        encoding: "utf8",
+      }),
+      "event",
+    );
+
+    await rm(join(directory, "report.txt"));
+    await panel
+      .getByRole("button", { name: "Download ZIP", exact: true })
+      .click();
+    const failure = panel
+      .getByRole("status")
+      .filter({ hasText: /no longer exists/i });
+    await failure.getByText(/report\.txt$/).waitFor();
+    await panel.getByText("Selected 2").waitFor();
+
+    await page.setViewportSize({ width: 375, height: 700 });
+    await panel.getByRole("button", { name: "Sort files" }).click();
+    await page.getByRole("menuitem", { name: "Modified", exact: true }).click();
+    const toggle = panel.getByRole("switch", { name: "Multi-select" });
+    await toggle.click();
+    assert.ok((await panel.getByRole("checkbox").count()) > 0);
+    await toggle.click();
+    assert.equal(await panel.getByRole("checkbox").count(), 0);
+    assert.equal(await panel.getByText(/Selected \d/).count(), 0);
+
+    await panel.getByRole("button", { name: /^Edit path/ }).click();
+    const path = panel.getByRole("textbox", { name: "Path", exact: true });
+    assert.equal(
+      await path.evaluate((field) => document.activeElement === field),
+      true,
+    );
+    await path.fill(join(directory, "logs"));
+    await path.press("Enter");
+    await row("event.txt").waitFor();
+    await panel.getByRole("button", { name: /^Edit path/ }).click();
+    await path.fill(directory);
+    await panel.getByRole("button", { name: "Go", exact: true }).click();
+    await row("logs").waitFor();
+  } finally {
+    await page.evaluate(() => window.terminalPerf.closeFiles());
+    await page.setViewportSize(viewport);
+    await rm(archiveDirectory, { recursive: true, force: true });
+  }
+}
+
 let runtime, browser, server, ssh;
 try {
   if (
@@ -305,6 +437,7 @@ try {
           assert.match(result.disposition, /filename\*=UTF-8''/);
           assert.equal(result.conflict, "conflict");
           assert.deepEqual(result.remaining, []);
+          await verifyFilesPanel(page, directory);
           console.log(`[terminal files] ${transport} passed`);
         } finally {
           await rm(directory, { recursive: true, force: true });

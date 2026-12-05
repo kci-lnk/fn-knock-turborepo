@@ -13,7 +13,10 @@ import {
   type TerminalFileEntry,
   type TerminalFileListing,
 } from "@/lib/api/terminal-files";
-import { extractTerminalError } from "./terminal-errors";
+import {
+  extractTerminalError,
+  extractTerminalFilePath,
+} from "./terminal-errors";
 
 type Command = Omit<TerminalFileCommand, "generation">;
 type PasteAction = "copy" | "move";
@@ -38,6 +41,7 @@ export function useTerminalFiles(
   const listingLoading = ref(false);
   const listingError = ref("");
   const selected = shallowRef(new Set<string>());
+  const showCheckboxes = ref(false);
   const issues = shallowRef<TerminalFileIssue[]>([]);
   const completedItems = shallowRef<string[]>([]);
   const successes = computed(() => completedItems.value.length);
@@ -73,11 +77,10 @@ export function useTerminalFiles(
 
   async function load(path = requestedPath) {
     const current = attachment.value;
-    if (!current || !open.value) return;
+    if (!current || !open.value) return false;
     const controller = new AbortController();
     listRequest?.abort();
     listRequest = controller;
-    requestedPath = path;
     listingLoading.value = true;
     listingError.value = "";
     try {
@@ -86,7 +89,7 @@ export function useTerminalFiles(
         path,
         controller.signal,
       );
-      if (listRequest !== controller || controller.signal.aborted) return;
+      if (listRequest !== controller || controller.signal.aborted) return false;
       if (listing.value?.path !== data.path) {
         selected.value = new Set();
       } else {
@@ -105,10 +108,12 @@ export function useTerminalFiles(
       }
       listing.value = data;
       requestedPath = data.path;
+      return true;
     } catch (reason) {
       if (listRequest === controller && !controller.signal.aborted) {
         listingError.value = errorCode(reason);
       }
+      return false;
     } finally {
       if (listRequest === controller) {
         listRequest = undefined;
@@ -131,6 +136,7 @@ export function useTerminalFiles(
       issues.value = [];
       completedItems.value = [];
       selected.value = new Set();
+      showCheckboxes.value = false;
       if (!key.value) open.value = false;
       else if (open.value) void load();
     },
@@ -154,6 +160,11 @@ export function useTerminalFiles(
     selected.value = next;
   }
 
+  function setCheckboxes(visible: boolean) {
+    showCheckboxes.value = visible;
+    if (!visible) selected.value = new Set();
+  }
+
   function setClipboard(action: PasteAction, entries: TerminalFileEntry[]) {
     const current = attachment.value;
     if (current && entries.length) {
@@ -167,7 +178,10 @@ export function useTerminalFiles(
       context: TerminalFileAttachment,
       signal: AbortSignal,
     ) => Promise<void>,
-    retryPath?: string,
+    {
+      retryPath,
+      refresh = true,
+    }: { retryPath?: string; refresh?: boolean } = {},
   ) {
     const current = attachment.value;
     if (!current || operation.value) return;
@@ -185,7 +199,7 @@ export function useTerminalFiles(
       if (activeOperation === controller) {
         activeOperation = undefined;
         operation.value = null;
-        await load(listing.value?.path);
+        if (refresh) await load(listing.value?.path);
       }
     }
   }
@@ -269,7 +283,7 @@ export function useTerminalFiles(
           }
         }
       },
-      retryPath,
+      { retryPath },
     );
   }
 
@@ -343,8 +357,58 @@ export function useTerminalFiles(
           }
         }
       },
-      retryPath,
+      { retryPath },
     );
+  }
+
+  async function rename(entry: TerminalFileEntry, name: string) {
+    let failure = "file_outcome_unknown";
+    await run(
+      name,
+      async (current, signal) => {
+        try {
+          const result = await TerminalFilesAPI.command(
+            current,
+            { action: "rename", name, sources: [selection(entry)] },
+            signal,
+          );
+          if (signal.aborted) return;
+          const item = result.items.find(({ path }) => path === entry.path);
+          failure = item ? (item.errorCode ?? "") : "upstream_unavailable";
+          if (!failure) await load(listing.value?.path);
+        } catch (reason) {
+          if (!signal.aborted) failure = errorCode(reason);
+        }
+      },
+      { refresh: false },
+    );
+    return failure;
+  }
+
+  async function archive(entries: TerminalFileEntry[]) {
+    const directory = listing.value?.path;
+    if (!directory || !entries.length) return;
+    let archive: Blob | undefined;
+    await run(
+      "ZIP",
+      async (current, signal) => {
+        try {
+          const blob = await TerminalFilesAPI.archive(
+            current,
+            { directory, sources: entries.map(selection) },
+            signal,
+          );
+          if (!signal.aborted) archive = blob;
+        } catch (reason) {
+          if (signal.aborted) return;
+          issues.value = [
+            { path: extractTerminalFilePath(reason), code: errorCode(reason) },
+          ];
+        }
+      },
+      { refresh: false },
+    );
+    return archive;
   }
 
   function skip(issue: TerminalFileIssue) {
@@ -377,6 +441,7 @@ export function useTerminalFiles(
     listingError,
     selected,
     selectedEntries,
+    showCheckboxes,
     issues,
     successes,
     completedItems,
@@ -384,6 +449,7 @@ export function useTerminalFiles(
     availableClipboard,
     load,
     setSelected,
+    setCheckboxes,
     setClipboard,
     clearClipboard: () => {
       clipboard.value = null;
@@ -395,8 +461,8 @@ export function useTerminalFiles(
     skip,
     remove: (entries: TerminalFileEntry[]) =>
       command({ action: "delete", sources: entries.map(selection) }),
-    rename: (entry: TerminalFileEntry, name: string) =>
-      command({ action: "rename", name, sources: [selection(entry)] }),
+    rename,
+    archive,
     download: (entry: TerminalFileEntry) =>
       attachment.value
         ? TerminalFilesAPI.downloadUrl(attachment.value, entry.path)

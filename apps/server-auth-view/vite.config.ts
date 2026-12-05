@@ -52,6 +52,8 @@ export default defineConfig({
     tailwindcss({ optimize: false }),
   ],
   build: {
+    minify: "terser",
+    terserOptions: { compress: { passes: 2 } },
     manifest: true,
     cssMinify: false,
     rollupOptions: {

@@ -154,6 +154,8 @@ export default defineConfig({
     minifyIdentifiers: false,
   },
   build: {
+    minify: "terser",
+    terserOptions: { compress: { passes: 2 } },
     manifest: true,
     target: "chrome109",
     cssMinify: "esbuild",

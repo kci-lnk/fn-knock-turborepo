@@ -250,7 +250,7 @@ build_local_fpk_for_arch() (
   esac
 
   mkdir -p "${build_dir}"
-  rsync -a --exclude dist --exclude '*.fpk' --exclude '*.fpk.zip' --delete "${source_dir}/" "${build_dir}/"
+  rsync -a --exclude /dist/ --exclude '*.fpk' --exclude '*.fpk.zip' "${source_dir}/" "${build_dir}/"
 
   # Never ship Finder/AppleDouble metadata that may exist in a developer's
   # working copy. Besides being noise, fnpack would otherwise place it inside

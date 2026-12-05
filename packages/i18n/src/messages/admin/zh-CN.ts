@@ -1964,6 +1964,8 @@ export const zhCNAdmin = {
     newSessionsOnlyTitle: "修改后仅影响新的登录会话",
     newSessionsOnlyDescription: "保存后，新策略和时长仅对新登录生效。已签发的会话继续按原策略和时长运行。",
     expirationMode: "会话续期策略",
+    expirationDescription: "设置普通登录和「记住我」的续期方式及有效期。",
+    expirationOptionsTitle: "续期方式",
     expirationModes: {
       sliding: "滑动续期",
       slidingDescription: "受保护的访问会延长空闲期限，最长有效期从登录时计算。",

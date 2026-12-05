@@ -157,8 +157,21 @@ export async function verifyOidcSessionExpiration({
     const adminPage = await adminContext.newPage();
     await adminPage.setViewportSize({ width: 375, height: 812 });
     await adminPage.goto(`${adminOrigin}/#/system?tab=session`);
-    const policy = adminPage.getByRole("group", {
+    const entry = adminPage.getByRole("link", {
       name: /会话续期策略|Session expiry policy/,
+    });
+    await entry.getByText(/滑动续期|Sliding expiration/).waitFor();
+    assert.equal(
+      await adminPage
+        .getByRole("spinbutton", { name: /空闲有效期|Idle timeout/ })
+        .count(),
+      0,
+    );
+    await entry.focus();
+    await adminPage.keyboard.press("Enter");
+    await adminPage.waitForURL("**/#/system/session-expiration");
+    const policy = adminPage.getByRole("group", {
+      name: /续期方式|Renewal mode/,
     });
     const sliding = policy.getByRole("button", {
       name: /滑动续期|Sliding expiration/,
@@ -179,8 +192,51 @@ export async function verifyOidcSessionExpiration({
       .first()
       .click();
     assert.equal(await sliding.getAttribute("aria-pressed"), "true");
+    const save = async () => {
+      const [response] = await Promise.all([
+        adminPage.waitForResponse(
+          (reply) =>
+            new URL(reply.url()).pathname ===
+              "/api/admin/config/auth_credential_settings" &&
+            reply.request().method() === "POST",
+        ),
+        adminPage
+          .getByRole("button", { name: /保存更改|Save changes/ })
+          .first()
+          .click(),
+      ]);
+      assert.equal(response.status(), 200);
+      return response.request().postDataJSON();
+    };
+    await fixed.click();
+    assert.deepEqual(Object.keys(await save()).sort(), [
+      "remember_me_ttl_seconds",
+      "session_expiration_mode",
+      "session_ttl_seconds",
+    ]);
+    await adminPage.reload();
+    await fixed.waitFor();
+    assert.equal(await fixed.getAttribute("aria-pressed"), "true");
+    await adminPage
+      .getByLabel("breadcrumb")
+      .locator('a[href="#/system?tab=session"]')
+      .click();
+    await entry.getByText(/固定有效期|Fixed expiration/).waitFor();
+
+    await adminPage
+      .getByRole("button", {
+        name: /不自动授权 IP|Do not authorize IP automatically/,
+      })
+      .click();
+    assert.deepEqual(Object.keys(await save()).sort(), [
+      "post_login_ip_grant_mode",
+      "post_login_ip_grant_ttl_seconds",
+      "session_ip_mobility_enabled",
+      "session_ip_mobility_window_seconds",
+    ]);
+    await entry.getByText(/固定有效期|Fixed expiration/).waitFor();
     console.log(
-      "PASS session settings disclose the correct fields and discard a mode change",
+      "PASS session expiry subpage navigates, saves, reloads, and keeps IP access settings separate",
     );
 
     const provider = await api(`${bindingEndpoint}/providers`, {

@@ -2135,6 +2135,9 @@ export const jaJPAdmin = {
     newSessionsOnlyTitle: "変更は新しいログインセッションにのみ影響します",
     newSessionsOnlyDescription: "保存した変更は新しいログインに適用されます。発行済みのセッションには発行時の設定が適用されます。",
     expirationMode: "セッションの有効期限ポリシー",
+    expirationDescription:
+      "通常ログインとログイン状態を保持する場合の更新方法と有効期間を設定します。",
+    expirationOptionsTitle: "更新方法",
     expirationModes: {
       sliding: "スライド式有効期限",
       slidingDescription: "認証が必要なリクエストでアイドル期限を延長します。有効期間の上限はログイン時から数えます。",

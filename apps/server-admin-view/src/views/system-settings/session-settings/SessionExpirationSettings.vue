@@ -36,7 +36,7 @@ const slidingGroups = [
 <template>
   <div class="space-y-3 px-6 py-5">
     <div :id="`${a11yId}-expiration-mode`" class="text-base font-medium">
-      {{ t("admin.sessionSettings.expirationMode") }}
+      {{ t("admin.sessionSettings.expirationOptionsTitle") }}
     </div>
     <div
       role="group"

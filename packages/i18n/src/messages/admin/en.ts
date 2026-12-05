@@ -2135,6 +2135,9 @@ export const enAdmin = {
     newSessionsOnlyTitle: "Changes only affect new login sessions",
     newSessionsOnlyDescription: "Saved changes apply to new sign-ins. Active sessions keep the policy and durations they were issued with.",
     expirationMode: "Session expiry policy",
+    expirationDescription:
+      "Set how regular and remembered sign-ins renew and when they expire.",
+    expirationOptionsTitle: "Renewal mode",
     expirationModes: {
       sliding: "Sliding expiration",
       slidingDescription: "Protected requests extend the idle deadline up to the maximum lifetime from sign-in.",

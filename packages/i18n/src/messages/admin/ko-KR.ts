@@ -2116,6 +2116,9 @@ export const koKRAdmin = {
     newSessionsOnlyTitle: "변경사항은 새 로그인 세션에만 영향을 미칩니다.",
     newSessionsOnlyDescription: "저장한 변경 사항은 새 로그인에 적용됩니다. 이미 발급된 세션에는 발급 시 설정이 적용됩니다.",
     expirationMode: "세션 만료 정책",
+    expirationDescription:
+      "일반 로그인과 로그인 상태 유지의 갱신 방식과 유효 기간을 설정합니다.",
+    expirationOptionsTitle: "갱신 방식",
     expirationModes: {
       sliding: "활동 시 갱신",
       slidingDescription: "보호된 요청으로 유휴 만료 시간이 연장됩니다. 최대 유효 기간은 로그인 시점부터 계산합니다.",

@@ -189,6 +189,12 @@ const router = createRouter({
           component: () => import("../views/SystemSettings.vue"),
         },
         {
+          path: "system/session-expiration",
+          name: "SessionExpirationSettings",
+          component: () =>
+            import("../views/system-settings/SessionExpirationPage.vue"),
+        },
+        {
           path: "system/backup-email",
           name: "BackupEmailSettings",
           component: () => import("../views/system-settings/BackupEmailPage.vue"),

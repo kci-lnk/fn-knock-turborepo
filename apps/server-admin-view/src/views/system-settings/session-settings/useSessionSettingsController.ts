@@ -43,10 +43,19 @@ type SessionSettingsForm = {
   sessionIpMobilityWindow: SessionDurationField;
 };
 
-export function useSessionSettingsController() {
+export function useSessionSettingsController(section: "access" | "expiration") {
   const configStore = useConfigStore();
   const { t } = useI18n();
   const settings = ref<AuthCredentialSettings | null>(null);
+  const loadError = ref("");
+  const hasSettings = computed(() => settings.value !== null);
+  const expirationSummary = computed(() =>
+    settings.value
+      ? t(
+          `admin.sessionSettings.expirationModes.${settings.value.session_expiration_mode ?? "sliding"}`,
+        )
+      : "",
+  );
   const form = reactive<SessionSettingsForm>({
     expirationMode: "sliding",
     session: { value: 24, unit: "hour" },
@@ -93,12 +102,10 @@ export function useSessionSettingsController() {
 
   const { isPending: isLoading, run: runLoadSettings } = useAsyncAction({
     onError: (error) => {
-      toast.error(t("admin.sessionSettings.loadFailed"), {
-        description: extractErrorMessage(
-          error,
-          t("admin.sessionSettings.loadDescription"),
-        ),
-      });
+      loadError.value = extractErrorMessage(
+        error,
+        t("admin.sessionSettings.loadDescription"),
+      );
     },
   });
   const showLoadingSkeleton = useDelayedLoading(isLoading);
@@ -165,20 +172,26 @@ export function useSessionSettingsController() {
   const isDirty = computed(() => {
     const stored = settings.value;
     if (!stored) return false;
+
+    if (section === "expiration") {
+      return (
+        (stored.session_expiration_mode ?? "sliding") !== form.expirationMode ||
+        (form.expirationMode === "sliding"
+          ? slidingFields.some(
+              (key) =>
+                (stored[key] ?? slidingDefaults[key]) !==
+                slidingSeconds.value[key],
+            )
+          : stored.session_ttl_seconds !== sessionTtlSeconds.value ||
+            stored.remember_me_ttl_seconds !== rememberMeTtlSeconds.value)
+      );
+    }
+
     const storedGrantTtl = stored.post_login_ip_grant_ttl_seconds ?? 3_600;
     const shouldCompareCustomGrantTtl =
       stored.post_login_ip_grant_mode === "custom" ||
       form.postLoginIpGrantMode === "custom";
     return (
-      (stored.session_expiration_mode ?? "sliding") !== form.expirationMode ||
-      (form.expirationMode === "sliding"
-        ? slidingFields.some(
-            (key) =>
-              (stored[key] ?? slidingDefaults[key]) !==
-              slidingSeconds.value[key],
-          )
-        : stored.session_ttl_seconds !== sessionTtlSeconds.value ||
-          stored.remember_me_ttl_seconds !== rememberMeTtlSeconds.value) ||
       stored.post_login_ip_grant_mode !== form.postLoginIpGrantMode ||
       stored.session_ip_mobility_enabled !== form.sessionIpMobilityEnabled ||
       stored.session_ip_mobility_window_seconds !==
@@ -247,6 +260,7 @@ export function useSessionSettingsController() {
 
   const fetchSettings = async () => {
     await runLoadSettings(async () => {
+      loadError.value = "";
       applyFromSettings(await ConfigAPI.getAuthCredentialSettings());
     });
   };
@@ -260,11 +274,9 @@ export function useSessionSettingsController() {
     });
   };
 
-  const saveSettings = async () => {
+  const expirationUpdate = () => {
     const nextSessionTtl = sessionTtlSeconds.value;
     const nextRememberMeTtl = rememberMeTtlSeconds.value;
-    const nextCustomGrantTtl = customGrantTtlSeconds.value;
-    const nextMobilityWindowSeconds = sessionIpMobilityWindowSeconds.value;
 
     const sliding = form.expirationMode === "sliding";
     if (sliding) {
@@ -291,6 +303,21 @@ export function useSessionSettingsController() {
       showValidationError("admin.sessionSettings.rememberMeShorterDescription");
       return;
     }
+
+    return {
+      session_expiration_mode: form.expirationMode,
+      ...(sliding
+        ? slidingSeconds.value
+        : {
+            session_ttl_seconds: nextSessionTtl,
+            remember_me_ttl_seconds: nextRememberMeTtl,
+          }),
+    };
+  };
+
+  const accessUpdate = () => {
+    const nextCustomGrantTtl = customGrantTtlSeconds.value;
+    const nextMobilityWindowSeconds = sessionIpMobilityWindowSeconds.value;
     if (form.postLoginIpGrantMode === "custom" && nextCustomGrantTtl < 60) {
       showValidationError(
         "admin.sessionSettings.customGrantTooShortDescription",
@@ -306,23 +333,21 @@ export function useSessionSettingsController() {
       );
       return;
     }
+    return {
+      post_login_ip_grant_mode: form.postLoginIpGrantMode,
+      post_login_ip_grant_ttl_seconds:
+        form.postLoginIpGrantMode === "custom" ? nextCustomGrantTtl : null,
+      session_ip_mobility_enabled: form.sessionIpMobilityEnabled,
+      session_ip_mobility_window_seconds: nextMobilityWindowSeconds,
+    };
+  };
 
+  const saveSettings = async () => {
+    const update =
+      section === "expiration" ? expirationUpdate() : accessUpdate();
+    if (!update) return;
     await runSaveSettings(
-      () =>
-        ConfigAPI.updateAuthCredentialSettings({
-          session_expiration_mode: form.expirationMode,
-          ...(sliding
-            ? slidingSeconds.value
-            : {
-                session_ttl_seconds: nextSessionTtl,
-                remember_me_ttl_seconds: nextRememberMeTtl,
-              }),
-          post_login_ip_grant_mode: form.postLoginIpGrantMode,
-          post_login_ip_grant_ttl_seconds:
-            form.postLoginIpGrantMode === "custom" ? nextCustomGrantTtl : null,
-          session_ip_mobility_enabled: form.sessionIpMobilityEnabled,
-          session_ip_mobility_window_seconds: nextMobilityWindowSeconds,
-        }),
+      () => ConfigAPI.updateAuthCredentialSettings(update),
       {
         onSuccess: async (data) => {
           applyFromSettings(data);
@@ -341,13 +366,16 @@ export function useSessionSettingsController() {
     ...cookieScope,
     customGrantTtlSeconds,
     durationUnits,
+    expirationSummary,
     form,
     formatDuration,
     grantModeSummary,
+    hasSettings,
     ipGrantDurationUnits,
     isDirty,
     isLoading,
     isSaving,
+    loadError,
     mobilityWindowDurationUnits,
     postLoginIpGrantModeOptions,
     rememberMeTtlSeconds,

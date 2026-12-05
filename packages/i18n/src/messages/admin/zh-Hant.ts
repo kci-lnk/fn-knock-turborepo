@@ -1907,6 +1907,8 @@ export const zhHantAdmin = {
     newSessionsOnlyTitle: "修改後僅影響新的登入會話",
     newSessionsOnlyDescription: "儲存後，新策略和時長僅適用於新登入。已簽發的工作階段會沿用原設定。",
     expirationMode: "工作階段續期策略",
+    expirationDescription: "設定普通登入與「記住我」的續期方式及有效期。",
+    expirationOptionsTitle: "續期方式",
     expirationModes: {
       sliding: "滑動續期",
       slidingDescription: "受保護的存取會延長閒置期限，最長有效期從登入時計算。",

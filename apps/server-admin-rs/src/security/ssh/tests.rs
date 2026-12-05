@@ -24,6 +24,67 @@ fn parses_ssh_login_messages() {
 }
 
 #[test]
+fn auth_log_selection_preserves_entry_ids_and_priority_across_rotation() {
+    use std::io::Write;
+
+    let directory = tempfile::tempdir().unwrap();
+    let current = directory.path().join("auth.log");
+    let rotated = directory.path().join("auth.log.1");
+    let compressed = directory.path().join("auth.log.1.gz");
+    let first = "sshd[1]: Failed password for root from 198.51.100.1 port 22 ssh2";
+    let second = "sshd[2]: Accepted publickey for root from 198.51.100.2 port 22 ssh2";
+    let archived = "sshd[3]: Failed password for invalid user admin from 198.51.100.3 port 22 ssh2";
+    let log_line = |message| format!("Jun  1 00:00:00 test-host {message}\n");
+    let entry = |message| {
+        let (timestamp, parsed) = parse_syslog_line(&log_line(message)).unwrap();
+        parse_ssh_message(&parsed, &timestamp, "auth.log").unwrap()
+    };
+    let mut archive = flate2::write::GzEncoder::new(
+        fs::File::create(&compressed).unwrap(),
+        flate2::Compression::fast(),
+    );
+    archive.write_all(log_line(archived).as_bytes()).unwrap();
+    archive.finish().unwrap();
+    fs::write(&current, log_line(first)).unwrap();
+
+    let mut reader = log_tail::LogTailReader::new();
+    let candidates = [&*current, &*rotated, &*compressed];
+    assert_eq!(
+        query_auth_log(&mut reader, candidates, 2_000),
+        [entry(first)]
+    );
+
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&current)
+        .unwrap()
+        .write_all(log_line(second).as_bytes())
+        .unwrap();
+    assert_eq!(query_auth_log(&mut reader, candidates, 1), [entry(second)]);
+    assert_eq!(
+        query_auth_log(&mut reader, candidates, 2_000),
+        [entry(second), entry(first)]
+    );
+
+    fs::rename(&current, &rotated).unwrap();
+    fs::write(&current, "new log without SSH records\n").unwrap();
+    assert_eq!(
+        query_auth_log(&mut reader, candidates, 2_000),
+        [entry(second), entry(first)]
+    );
+    fs::write(&rotated, "rotated log without SSH records\n").unwrap();
+    assert_eq!(
+        query_auth_log(&mut reader, candidates, 2_000),
+        [entry(archived)]
+    );
+    fs::write(&current, log_line(first)).unwrap();
+    assert_eq!(
+        query_auth_log(&mut reader, candidates, 2_000),
+        [entry(first)]
+    );
+}
+
+#[test]
 fn normalizes_ssh_config_defaults() {
     let config = normalize_config(None);
     assert_eq!(config["window_minutes"], json!(10));
@@ -117,6 +178,13 @@ fn ssh_query_and_delete_parsers_match_node_edges() {
         delete_ip_value_to_string(&json!(["1.2.3.4", null, true])),
         "1.2.3.4,,true"
     );
+}
+
+#[test]
+fn ssh_login_log_window_rejects_unrepresentable_pages() {
+    assert_eq!(login_log_window(1, 20), Some((500, 0)));
+    assert_eq!(login_log_window(5, 100), Some((3_000, 400)));
+    assert_eq!(login_log_window(i64::MAX, 100), None);
 }
 
 #[test]

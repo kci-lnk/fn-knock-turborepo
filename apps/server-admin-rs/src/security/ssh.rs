@@ -1,10 +1,8 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::{BufRead, BufReader, Read},
     net::IpAddr,
     path::Path,
-    process::Command,
     time::Duration,
 };
 
@@ -15,7 +13,6 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use flate2::read::GzDecoder;
 use ipnet::IpNet;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -190,6 +187,7 @@ mod blocks;
 mod config;
 mod handlers;
 mod log_sources;
+mod log_tail;
 mod login_logs;
 mod maintenance;
 mod utils;

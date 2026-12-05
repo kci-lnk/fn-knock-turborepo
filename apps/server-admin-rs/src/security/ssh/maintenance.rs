@@ -236,6 +236,7 @@ pub(super) async fn process_recent_ssh_entries(
         * 1000;
     let cutoff = time_utils::now_ms() - window_ms;
     let mut entries = query_recent_ssh_logs(limit)
+        .await
         .into_iter()
         .filter(|entry| iso_score(entry.get("happened_at").and_then(Value::as_str)) >= cutoff)
         .collect::<Vec<_>>();

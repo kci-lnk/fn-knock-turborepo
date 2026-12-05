@@ -1,13 +1,5 @@
 use super::*;
 
-pub(super) fn command_available(command: &str) -> bool {
-    Command::new(command)
-        .arg("--version")
-        .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false)
-}
-
 pub(super) fn resolve_ssh_ports() -> Vec<i64> {
     let path =
         std::env::var("SSHD_CONFIG_PATH").unwrap_or_else(|_| "/etc/ssh/sshd_config".to_string());

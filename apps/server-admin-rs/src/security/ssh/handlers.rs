@@ -162,6 +162,12 @@ pub(super) async fn login_logs(
 ) -> Response {
     let page = parse_positive(query.page.as_deref(), 1, i64::MAX);
     let limit = parse_positive(query.limit.as_deref(), 20, 100);
+    let Some((fetch_count, start)) = login_log_window(page, limit) else {
+        return response::error(
+            StatusCode::BAD_REQUEST,
+            "SSH login log page is out of range",
+        );
+    };
     let search = query.search.unwrap_or_default().trim().to_ascii_lowercase();
     let outcome = query.outcome.unwrap_or_default();
     let outcome = if outcome == "success" || outcome == "failure" {
@@ -169,7 +175,7 @@ pub(super) async fn login_logs(
     } else {
         String::new()
     };
-    let mut entries = query_recent_ssh_logs((page * limit * 5 + limit * 5).max(500) as usize);
+    let mut entries = query_recent_ssh_logs(fetch_count).await;
     entries.retain(|entry| {
         if !outcome.is_empty()
             && entry.get("outcome").and_then(Value::as_str) != Some(outcome.as_str())
@@ -194,7 +200,6 @@ pub(super) async fn login_logs(
     });
     entries = coalesce_success_login_logs(entries);
     let total = entries.len();
-    let start = ((page - 1) * limit) as usize;
     let mut items = entries
         .into_iter()
         .skip(start)
@@ -209,6 +214,14 @@ pub(super) async fn login_logs(
     .await;
     response::ok(json!({ "items": items, "total": total, "page": page, "limit": limit }))
         .into_response()
+}
+
+pub(super) fn login_log_window(page: i64, limit: i64) -> Option<(usize, usize)> {
+    let page = usize::try_from(page).ok()?;
+    let limit = usize::try_from(limit).ok()?;
+    let fetch_count = page.checked_add(1)?.checked_mul(limit)?.checked_mul(5)?;
+    let start = page.checked_sub(1)?.checked_mul(limit)?;
+    Some((fetch_count.max(500), start))
 }
 
 #[utoipa::path(get, path = "/api/admin/ssh-security/blocks", tag = "ssh-security", operation_id = "get_api_admin_ssh_security_blocks", responses((status = 200, description = "Active SSH security blocks")))]

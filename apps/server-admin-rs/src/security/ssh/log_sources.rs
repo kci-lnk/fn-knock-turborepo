@@ -1,33 +1,80 @@
+use std::{ffi::OsString, process::Stdio};
+
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+
+use tokio::process::Command;
+
+use super::log_tail::LogTailReader;
 use super::*;
 
-pub(super) fn query_recent_ssh_logs(limit: usize) -> Vec<Value> {
-    if command_available("journalctl") {
-        let output = Command::new("journalctl")
-            .args([
-                "-u",
-                "ssh",
-                "-u",
-                "sshd",
-                "-n",
-                &limit.to_string(),
-                "-o",
-                "json",
-            ])
-            .output();
-        if let Ok(output) = output
-            && output.status.success()
-        {
-            let text = String::from_utf8_lossy(&output.stdout);
-            let entries = text
+const JOURNAL_QUERY_TIMEOUT: Duration = Duration::from_secs(5);
+static JOURNAL_QUERY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static LOG_READER: tokio::sync::Mutex<LogTailReader> =
+    tokio::sync::Mutex::const_new(LogTailReader::new());
+
+pub(super) async fn query_recent_ssh_logs(limit: usize) -> Vec<Value> {
+    let mut command = Command::new("journalctl");
+    command.args([
+        "-u",
+        "ssh",
+        "-u",
+        "sshd",
+        "-n",
+        &limit.to_string(),
+        "-o",
+        "json",
+    ]);
+    if let Some(stdout) = read_journal(command, JOURNAL_QUERY_TIMEOUT).await
+        && !stdout.is_empty()
+    {
+        let entries = tokio::task::spawn_blocking(move || {
+            String::from_utf8_lossy(&stdout)
                 .lines()
                 .filter_map(parse_journal_line)
-                .collect::<Vec<_>>();
-            if !entries.is_empty() {
-                return entries;
-            }
+                .collect::<Vec<_>>()
+        })
+        .await;
+        if let Ok(entries) = entries
+            && !entries.is_empty()
+        {
+            return entries;
         }
     }
-    query_auth_log(limit)
+
+    let mut reader = LOG_READER.lock().await;
+    tokio::task::spawn_blocking(move || {
+        query_auth_log(
+            &mut reader,
+            AUTH_LOG_CANDIDATES.iter().map(Path::new),
+            limit,
+        )
+    })
+    .await
+    .unwrap_or_else(|error| {
+        tracing::warn!(%error, "SSH log reader task failed");
+        Vec::new()
+    })
+}
+
+async fn read_journal(mut command: Command, timeout: Duration) -> Option<Vec<u8>> {
+    command
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    match tokio_time::timeout(timeout, async {
+        let _guard = JOURNAL_QUERY.lock().await;
+        command.output().await
+    })
+    .await
+    {
+        Ok(Ok(output)) if output.status.success() => Some(output.stdout),
+        Err(_) => {
+            tracing::debug!("SSH journal query timed out");
+            None
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn parse_journal_line(line: &str) -> Option<Value> {
@@ -46,20 +93,24 @@ pub(super) fn parse_journal_line(line: &str) -> Option<Value> {
     parse_ssh_message(message, &happened_at, "journal")
 }
 
-pub(super) fn query_auth_log(limit: usize) -> Vec<Value> {
+pub(super) fn query_auth_log<'a>(
+    reader: &mut LogTailReader,
+    paths: impl IntoIterator<Item = &'a Path>,
+    limit: usize,
+) -> Vec<Value> {
     let mut entries = Vec::new();
-    for path in AUTH_LOG_CANDIDATES {
-        let Ok(lines) = read_log_lines(path) else {
+    for path in paths {
+        let Ok(lines) = reader.read(path) else {
             continue;
         };
-        for line in lines.into_iter().rev() {
+        for line in lines.iter().rev() {
             if entries.len() >= limit {
                 break;
             }
             if !line.to_ascii_lowercase().contains("sshd") {
                 continue;
             }
-            if let Some((happened_at, message)) = parse_syslog_line(&line)
+            if let Some((happened_at, message)) = parse_syslog_line(line)
                 && let Some(entry) = parse_ssh_message(&message, &happened_at, "auth.log")
             {
                 entries.push(entry);
@@ -70,23 +121,6 @@ pub(super) fn query_auth_log(limit: usize) -> Vec<Value> {
         }
     }
     entries
-}
-
-pub(super) fn read_log_lines(path: &str) -> std::io::Result<Vec<String>> {
-    let file = fs::File::open(path)?;
-    let reader: Box<dyn Read> = if path.ends_with(".gz") {
-        Box::new(GzDecoder::new(file))
-    } else {
-        Box::new(file)
-    };
-    let mut lines = BufReader::new(reader)
-        .lines()
-        .map_while(Result::ok)
-        .collect::<Vec<_>>();
-    if lines.len() > 5000 {
-        lines = lines.split_off(lines.len() - 5000);
-    }
-    Ok(lines)
 }
 
 pub(super) fn parse_ssh_message(message: &str, happened_at: &str, source: &str) -> Option<Value> {
@@ -185,14 +219,64 @@ pub(super) fn parse_syslog_line(line: &str) -> Option<(String, String)> {
 }
 
 pub(super) fn detect_log_source() -> &'static str {
-    if command_available("journalctl") {
+    if journalctl_available() {
         return "journal";
     }
     if AUTH_LOG_CANDIDATES
         .iter()
-        .any(|path| Path::new(path).exists())
+        .any(|path| Path::new(path).is_file())
     {
         return "auth.log";
     }
     "unavailable"
+}
+
+fn journalctl_available() -> bool {
+    // Detect the executable without delaying maintenance or treating a
+    // temporarily unresponsive journal as a reason to clear firewall rules.
+    let path = std::env::var_os("PATH").unwrap_or_else(|| {
+        if cfg!(unix) {
+            OsString::from("/usr/bin:/bin")
+        } else {
+            OsString::new()
+        }
+    });
+    let tool = if cfg!(windows) {
+        "journalctl.exe"
+    } else {
+        "journalctl"
+    };
+    std::env::split_paths(&path).any(|directory| {
+        let Ok(metadata) = directory.join(tool).metadata() else {
+            return false;
+        };
+        #[cfg(unix)]
+        if metadata.permissions().mode() & 0o111 == 0 {
+            return false;
+        }
+        metadata.is_file()
+    })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stalled_journal_query_releases_the_gate() {
+        let mut blocked = Command::new("/bin/sh");
+        blocked.args(["-c", "exec /bin/sleep 30"]);
+        assert!(
+            read_journal(blocked, Duration::from_millis(50))
+                .await
+                .is_none()
+        );
+
+        let mut next = Command::new("/bin/sh");
+        next.args(["-c", "printf journal"]);
+        assert_eq!(
+            read_journal(next, Duration::from_secs(2)).await.as_deref(),
+            Some(b"journal".as_slice())
+        );
+    }
 }

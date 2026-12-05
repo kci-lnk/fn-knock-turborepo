@@ -96,6 +96,8 @@ flowchart LR
 
 ### Moo 应用源
 
+标准版和 Lite 的 amd64 与 arm64 签名安装包可在 [GitHub Releases](https://github.com/kci-lnk/fn-knock-turborepo/releases) 的 Assets 中下载。Lite 安装包文件名以 `fn-knock-lite-` 开头。
+
 根目录的 [moo.json](./moo.json) 按 [Moo 应用源协议](https://github.com/Blue-Mink/moo/blob/main/docs/MOO-PROTOCOL.md) 提供完整版 `fn-knock` 的稳定版 FPK，包含 x86 / ARM64 安装包、SHA-256、体积和更新日志。
 
 在 Moo 的「设置 → 应用源设置 → 添加应用源」中填写：
@@ -291,6 +293,10 @@ npm run quality:check
 `version.json` 的 `releaseChannel` 控制发布渠道，可取 `stable` 或 `beta`。Beta 仍使用纯数字 `X.Y.Z` 版本号和 `vX.Y.Z` Tag，但 GitHub Release 会标记为 Pre-release；CI 只发布固定版本的安装包与 Docker 镜像，不更新 Docker `latest`、腾讯 COS/CDN、自动更新清单或 GitHub Latest Release。发布说明必须明确提醒用户这是测试版本。
 
 `release status`、`release prepare`、`release gateway-check`、`release check`、发布前置检查以及 Windows/通用 Go 构建都会校验控制 API 契约；如果 Go stub 尚未从当前 proto 生成，流程会在产出安装包或发布资产前失败，并提示运行同步命令。正式发布 CI 还会重新生成全部 Go stub 并要求工作区无差异。
+
+本地 `npm run fn-knock:deploy-fast` 和 Lite 部署需要 fnpack 1.3.4 或支持同一签名格式的版本、Python 3、OpenSSL，以及飞牛开发者证书和私钥。默认读取 `~/Local/fnos-key/developer.crt` 和 `~/Local/fnos-key/developer.key`，其他位置可分别通过 `FN_KNOCK_FPK_CERT` 和 `FN_KNOCK_FPK_KEY` 指定。部署脚本在 Mac 上生成并验证签名 FPK，校验上传后的摘要后再安装。
+
+GitHub 的 `fpk-release-signing` 环境只允许正式发布标签和从 `main` 发起的手动试跑。签名任务校验发布提交后读取环境密钥 `FPK_DEVELOPER_CERT` 与 `FPK_DEVELOPER_KEY`。轮换证书时同步更新这两项和仓库变量 `FPK_SIGNER_SHA256`（证书 DER 的小写 SHA-256）。发布任务会再次核验四个 FPK 的签名，再生成 GitHub Release 的清单、SHA-256 和构建来源证明。
 
 推送与 `version.json` 一致的 `vX.Y.Z` Tag 后，发布工作流会冻结当前源码和 Go 网关提交，完成质量门禁、多平台构建、架构校验、校验清单、SBOM / provenance 及 GitHub Release 发布。
 

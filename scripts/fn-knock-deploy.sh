@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT_DIR}"
 source "${ROOT_DIR}/scripts/version.sh"
+source "${ROOT_DIR}/scripts/fpk-signing.sh"
 
 REMOTE_HOST="${FN_KNOCK_REMOTE_HOST:-root@192.168.31.98}"
 REMOTE_DIR="${FN_KNOCK_REMOTE_DIR:-/tmp/fn-knock-fpk}"
@@ -11,15 +12,11 @@ APP_NAME="${FN_KNOCK_APP_NAME:-fn-knock}"
 APP_VERSION="$(fn_knock_app_version "${ROOT_DIR}")"
 LOCAL_APP_DIR="${FN_KNOCK_LOCAL_APP_DIR:-apps/fn-knock}"
 LOCAL_FPK_PATH="${FN_KNOCK_LOCAL_FPK_PATH:-apps/fn-knock/dist/fn-knock.fpk}"
-REMOTE_SOURCE_DIR="${REMOTE_DIR}/src"
-REMOTE_BUILD_AMD64_DIR="${REMOTE_DIR}/build-amd64"
-REMOTE_BUILD_ARM64_DIR="${REMOTE_DIR}/build-arm64"
 REMOTE_FPK_AMD64_PATH="${REMOTE_DIR}/${APP_NAME}-amd64.fpk"
 REMOTE_FPK_ARM64_PATH="${REMOTE_DIR}/${APP_NAME}-arm64.fpk"
 REMOTE_UI_INDEX="/usr/local/apps/@appcenter/${APP_NAME}/ui/index.cgi"
 REMOTE_LIFECYCLE_MAIN="/var/apps/${APP_NAME}/cmd/main"
 REMOTE_LOG_FILE="/usr/local/apps/@appdata/${APP_NAME}/info.log"
-REMOTE_INSTALL_ENV_PATH="${REMOTE_DIR}/install.env"
 REMOTE_APPCENTER_TMP_DIR="${FN_KNOCK_REMOTE_APPCENTER_TMP_DIR:-/tmp/appcenter}"
 WIZARD_ADMIN_VIEW_PORT="${FN_KNOCK_WIZARD_ADMIN_VIEW_PORT:-7991}"
 WIZARD_BACKEND_PORT="${FN_KNOCK_WIZARD_BACKEND_PORT:-7998}"
@@ -219,107 +216,97 @@ run_local_package() {
   FN_KNOCK_FPK_RUST_BUILDER="${rust_builder}" "${build_script}"
 }
 
-run_remote_pack_for_arch() {
+build_local_fpk_for_arch() (
   local arch="$1"
   local build_dir="$2"
   local output_path="$3"
 
-  log "Step 2/4: Build ${arch} FPK on remote host"
-  ssh "${REMOTE_HOST}" bash -s -- "${REMOTE_SOURCE_DIR}" "${build_dir}" "${output_path}" "${APP_NAME}" "${arch}" <<'EOF'
-set -euo pipefail
+  local source_dir="${LOCAL_APP_DIR}"
+  local app_name="${APP_NAME}"
 
-source_dir="$1"
-build_dir="$2"
-output_path="$3"
-app_name="$4"
-arch="$5"
+  log "Step 2/4: Build and sign ${arch} FPK locally"
 
-gateway_bins=(
-  "go-reauth-proxy-linux-amd64"
-  "go-reauth-proxy-linux-arm64"
-  "go-reauth-proxy-linux-arm"
-)
+  gateway_bins=(
+    "go-reauth-proxy-linux-amd64"
+    "go-reauth-proxy-linux-arm64"
+    "go-reauth-proxy-linux-arm"
+  )
 
-case "${arch}" in
-  amd64)
-    keep_bin="go-reauth-proxy-linux-amd64"
-    keep_rust_bin="server-admin-rs-linux-amd64"
-    install_dep_apps=""
-    manifest_platform="x86"
-    ;;
-  arm64)
-    keep_bin="go-reauth-proxy-linux-arm64"
-    keep_rust_bin="server-admin-rs-linux-arm64"
-    install_dep_apps=""
-    manifest_platform="arm"
-    ;;
-  *)
-    echo "[remote-fn-knock] unsupported arch: ${arch}" >&2
+  case "${arch}" in
+    amd64)
+      keep_bin="go-reauth-proxy-linux-amd64"
+      keep_rust_bin="server-admin-rs-linux-amd64"
+      manifest_platform="x86"
+      ;;
+    arm64)
+      keep_bin="go-reauth-proxy-linux-arm64"
+      keep_rust_bin="server-admin-rs-linux-arm64"
+      manifest_platform="arm"
+      ;;
+    *)
+      echo "[fn-knock-deploy] unsupported arch: ${arch}" >&2
+      exit 1
+      ;;
+  esac
+
+  mkdir -p "${build_dir}"
+  rsync -a --exclude dist --exclude '*.fpk' --exclude '*.fpk.zip' --delete "${source_dir}/" "${build_dir}/"
+
+  # Never ship Finder/AppleDouble metadata that may exist in a developer's
+  # working copy. Besides being noise, fnpack would otherwise place it inside
+  # app.tgz where it cannot be removed after installation.
+  find "${build_dir}" -type f \( -name '.DS_Store' -o -name '._*' \) -delete
+
+  # fnpack wraps app/ in a gzip archive, so gzip sidecars barely compress again.
+  # Retain Brotli sidecars plus the original files for transparent fallback.
+  find \
+    "${build_dir}/app/ui/www" \
+    "${build_dir}/app/server-auth-view/dist" \
+    -type f -name '*.gz' -delete
+
+  for bin in "${gateway_bins[@]}"; do
+    if [ "${bin}" != "${keep_bin}" ]; then
+      rm -f "${build_dir}/app/server/${bin}"
+    fi
+  done
+
+  chmod +x "${build_dir}/app/server/${keep_bin}"
+
+  if [ ! -x "${build_dir}/app/server/${keep_rust_bin}" ]; then
+    echo "[fn-knock-deploy] missing Rust backend for ${arch}: app/server/${keep_rust_bin}" >&2
     exit 1
-    ;;
-esac
-
-rm -rf "${build_dir}"
-mkdir -p "${build_dir}"
-rsync -a --delete "${source_dir}/" "${build_dir}/"
-
-# Never ship Finder/AppleDouble metadata that may exist in a developer's
-# working copy. Besides being noise, fnpack would otherwise place it inside
-# app.tgz where it cannot be removed after installation.
-find "${build_dir}" -type f \( -name '.DS_Store' -o -name '._*' \) -delete
-
-# fnpack wraps app/ in a gzip archive, so gzip sidecars barely compress again.
-# Retain Brotli sidecars plus the original files for transparent fallback.
-find \
-  "${build_dir}/app/ui/www" \
-  "${build_dir}/app/server-auth-view/dist" \
-  -type f -name '*.gz' -delete
-
-for bin in "${gateway_bins[@]}"; do
-  if [ "${bin}" != "${keep_bin}" ]; then
-    rm -f "${build_dir}/app/server/${bin}"
   fi
-done
+  cp -f "${build_dir}/app/server/${keep_rust_bin}" "${build_dir}/app/server/server-admin-rs"
+  rm -f "${build_dir}"/app/server/server-admin-rs-linux-*
+  chmod +x "${build_dir}/app/server/server-admin-rs"
 
-chmod +x "${build_dir}/app/server/${keep_bin}" 2>/dev/null || true
-
-if [ ! -x "${build_dir}/app/server/${keep_rust_bin}" ]; then
-  echo "[remote-fn-knock] missing Rust backend for ${arch}: app/server/${keep_rust_bin}" >&2
-  exit 1
-fi
-cp -f "${build_dir}/app/server/${keep_rust_bin}" "${build_dir}/app/server/server-admin-rs"
-rm -f "${build_dir}"/app/server/server-admin-rs-linux-*
-chmod +x "${build_dir}/app/server/server-admin-rs"
-
-manifest_file="${build_dir}/manifest"
-tmp_manifest="$(mktemp)"
-awk -v dep_apps="${install_dep_apps}" -v platform="${manifest_platform}" '
-  BEGIN { updated = 0 }
-  /^platform=/ {
-    print "platform=" platform
-    next
-  }
-  /^install_dep_apps=/ {
-    print "install_dep_apps=" dep_apps
-    updated = 1
-    next
-  }
-  { print }
-  END {
-    if (!updated) {
-      print "install_dep_apps=" dep_apps
+  manifest_file="${build_dir}/manifest"
+  tmp_manifest="${manifest_file}.tmp"
+  awk -v version="${APP_VERSION}" -v platform="${manifest_platform}" '
+    BEGIN { updated = 0 }
+    /^version=/ { print "version=" version; next }
+    /^platform=/ {
+      print "platform=" platform
+      next
     }
-  }
-' "${manifest_file}" > "${tmp_manifest}"
-mv "${tmp_manifest}" "${manifest_file}"
+    /^install_dep_apps=/ {
+      print "install_dep_apps="
+      updated = 1
+      next
+    }
+    { print }
+    END {
+      if (!updated) {
+        print "install_dep_apps="
+      }
+    }
+  ' "${manifest_file}" > "${tmp_manifest}"
+  mv "${tmp_manifest}" "${manifest_file}"
 
-cd "${build_dir}"
-rm -f "${app_name}.fpk"
-fnpack build -d .
-mv -f "${app_name}.fpk" "${output_path}"
-echo "[remote-fn-knock] built ${arch} package -> ${output_path}"
-EOF
-}
+  build_signed_fpk "${build_dir}" "${app_name}" "${manifest_platform}" "${APP_VERSION}"
+  verify_fpk_payload "${build_dir}/${app_name}.fpk" "${keep_bin}" "${arch}"
+  mv -f "${build_dir}/${app_name}.fpk" "${output_path}"
+)
 
 verify_fpk_payload() {
   local fpk_path="$1"
@@ -399,34 +386,37 @@ verify_fpk_payload() {
   esac
 }
 
-run_remote_pack() {
-  log "Step 2/4: Upload app sources to remote fnpack directory"
-  ssh "${REMOTE_HOST}" "mkdir -p '${REMOTE_DIR}' '${REMOTE_SOURCE_DIR}'"
-  rsync -az --delete --delete-excluded \
-    --exclude '.DS_Store' \
-    --exclude '._*' \
-    "${LOCAL_APP_DIR}/" "${REMOTE_HOST}:${REMOTE_SOURCE_DIR}/"
-
-  if fpk_arch_enabled "amd64"; then
-    run_remote_pack_for_arch "amd64" "${REMOTE_BUILD_AMD64_DIR}" "${REMOTE_FPK_AMD64_PATH}"
-  fi
-  if fpk_arch_enabled "arm64"; then
-    run_remote_pack_for_arch "arm64" "${REMOTE_BUILD_ARM64_DIR}" "${REMOTE_FPK_ARM64_PATH}"
-  fi
-
-  log "Step 2/4: Pull generated FPKs back to local workspace"
-  mkdir -p "$(dirname "${LOCAL_FPK_AMD64_PATH}")"
-  if fpk_arch_enabled "amd64"; then
-    scp "${REMOTE_HOST}:${REMOTE_FPK_AMD64_PATH}" "${LOCAL_FPK_AMD64_PATH}"
-    verify_fpk_payload "${LOCAL_FPK_AMD64_PATH}" "go-reauth-proxy-linux-amd64" "amd64"
-  fi
-  if fpk_arch_enabled "arm64"; then
-    scp "${REMOTE_HOST}:${REMOTE_FPK_ARM64_PATH}" "${LOCAL_FPK_ARM64_PATH}"
-    verify_fpk_payload "${LOCAL_FPK_ARM64_PATH}" "go-reauth-proxy-linux-arm64" "arm64"
+cleanup_fpk_transfer() {
+  rm -rf "${work_dir}"
+  if [ -n "${remote_stage:-}" ]; then
+    ssh "${REMOTE_HOST}" "rm -rf -- '${remote_stage}'" || true
   fi
 }
 
-run_remote_install() {
+run_remote_pack() (
+  local work_dir remote_stage="" arch local_fpk remote_fpk digest
+  work_dir="$(mktemp -d)"
+  trap cleanup_fpk_transfer EXIT
+  mkdir -p "$(dirname "${LOCAL_FPK_AMD64_PATH}")"
+  for arch in "${FPK_ARCHES[@]}"; do
+    build_local_fpk_for_arch "${arch}" "${work_dir}/${arch}" "${work_dir}/${arch}.fpk"
+  done
+  remote_stage="$(ssh "${REMOTE_HOST}" "mkdir -p '${REMOTE_DIR}' && mktemp -d '${REMOTE_DIR}/upload.XXXXXXXX'")"
+  for arch in "${FPK_ARCHES[@]}"; do
+    case "${arch}" in
+      amd64) local_fpk="${LOCAL_FPK_AMD64_PATH}"; remote_fpk="${REMOTE_FPK_AMD64_PATH}" ;;
+      arm64) local_fpk="${LOCAL_FPK_ARM64_PATH}"; remote_fpk="${REMOTE_FPK_ARM64_PATH}" ;;
+    esac
+    digest="$(openssl dgst -sha256 -r "${work_dir}/${arch}.fpk")"
+    scp "${work_dir}/${arch}.fpk" "${REMOTE_HOST}:${remote_stage}/${arch}.fpk"
+    ssh "${REMOTE_HOST}" "set -e
+printf '%s  %s\\n' '${digest%% *}' '${remote_stage}/${arch}.fpk' | sha256sum -c
+mv -f '${remote_stage}/${arch}.fpk' '${remote_fpk}'"
+    mv -f "${work_dir}/${arch}.fpk" "${local_fpk}"
+  done
+)
+
+run_remote_install() (
   local install_command
   local install_volume
   local status
@@ -446,6 +436,18 @@ run_remote_install() {
     exit 1
   fi
 
+  local work_dir remote_stage="" install_fpk install_env digest
+  work_dir="$(mktemp -d)"
+  trap cleanup_fpk_transfer EXIT
+  remote_stage="$(ssh "${REMOTE_HOST}" "mktemp -d '${REMOTE_DIR}/install.XXXXXXXX'")"
+  install_fpk="${remote_stage}/${APP_NAME}-amd64.fpk"
+  install_env="${remote_stage}/install.env"
+  ssh "${REMOTE_HOST}" "cp '${REMOTE_FPK_AMD64_PATH}' '${install_fpk}'"
+  scp "${REMOTE_HOST}:${install_fpk}" "${work_dir}/install.fpk"
+  verify_signed_fpk --app "${APP_NAME}" --platform x86 --version "${APP_VERSION}" "${work_dir}/install.fpk"
+  digest="$(openssl dgst -sha256 -r "${work_dir}/install.fpk")"
+  ssh "${REMOTE_HOST}" "printf '%s  %s\\n' '${digest%% *}' '${install_fpk}' | sha256sum -c"
+
   status="$(get_remote_status)"
   if echo "${status}" | grep -qi "noinstall"; then
     log "Step 3/4: No installed app version to remove"
@@ -453,7 +455,7 @@ run_remote_install() {
     log "Step 3/4: Stage the packaged lifecycle entrypoint for upgrade compatibility"
     ssh "${REMOTE_HOST}" "set -eu
 next='${REMOTE_LIFECYCLE_MAIN}.deploy-next'
-tar -xOzf '${REMOTE_FPK_AMD64_PATH}' cmd/main > \"\${next}\"
+tar -xOzf '${install_fpk}' cmd/main > \"\${next}\"
 chmod 0755 \"\${next}\"
 mv -f \"\${next}\" '${REMOTE_LIFECYCLE_MAIN}'"
 
@@ -478,7 +480,7 @@ mv -f \"\${next}\" '${REMOTE_LIFECYCLE_MAIN}'"
   fi
 
   log "Step 3/4: Prepare wizard env file for CLI installation"
-  ssh "${REMOTE_HOST}" "cat > '${REMOTE_INSTALL_ENV_PATH}' <<'EOF'
+  ssh "${REMOTE_HOST}" "cat > '${install_env}' <<'EOF'
 wizard_admin_view_port=${WIZARD_ADMIN_VIEW_PORT}
 wizard_backend_port=${WIZARD_BACKEND_PORT}
 wizard_auth_port=${WIZARD_AUTH_PORT}
@@ -494,10 +496,10 @@ EOF"
   log "Step 3/4: Install and start new amd64 FPK"
   if [ -n "${install_volume}" ]; then
     log "Step 3/4: Use appcenter volume ${install_volume}"
-    install_command="appcenter-cli install-fpk '${REMOTE_FPK_AMD64_PATH}' --env '${REMOTE_INSTALL_ENV_PATH}' --volume '${install_volume}'"
+    install_command="appcenter-cli install-fpk '${install_fpk}' --env '${install_env}' --volume '${install_volume}'"
   else
     log "Step 3/4: No appcenter volume detected; use the remote CLI default"
-    install_command="appcenter-cli install-fpk '${REMOTE_FPK_AMD64_PATH}' --env '${REMOTE_INSTALL_ENV_PATH}'"
+    install_command="appcenter-cli install-fpk '${install_fpk}' --env '${install_env}'"
   fi
   if ! ssh "${REMOTE_HOST}" "${install_command}"; then
     log "Step 3/4: Install failed, tailing appcenter error log for diagnostics"
@@ -517,7 +519,7 @@ EOF"
 
   log "Step 3/4: Tail runtime log"
   ssh "${REMOTE_HOST}" "tail -n 200 '${REMOTE_LOG_FILE}' || true"
-}
+)
 
 run_remote_verify() {
   assert_remote_installed >/dev/null
@@ -607,7 +609,7 @@ Usage:
   bash ./scripts/fn-knock-deploy.sh <command>
 
 Commands:
-  pack-remote     Run local package build + remote fnpack build + download generated FPKs
+  pack-remote     Build and verify signed FPKs locally, then upload to the NAS
   install-remote  Install/start amd64 FPK on remote host and print runtime logs
   verify-remote   Verify installed index.cgi hash and print key lines
   deploy          Run all steps in order (pack-remote -> install-remote -> verify-remote)
@@ -640,6 +642,7 @@ read_fpk_arches
 cmd="${1:-}"
 case "${cmd}" in
   pack-remote)
+    check_fpk_signing
     run_local_package
     run_remote_pack
     ;;
@@ -650,6 +653,7 @@ case "${cmd}" in
     run_remote_verify
     ;;
   deploy)
+    check_fpk_signing
     run_local_package
     run_remote_pack
     run_remote_install

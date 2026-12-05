@@ -46,6 +46,8 @@ mkdir -p "${ASSETS_DIR}"
 for name in \
   "fn-knock-${VERSION}-fnos-amd64.fpk" \
   "fn-knock-${VERSION}-fnos-arm64.fpk" \
+  "fn-knock-lite-${VERSION}-fnos-amd64.fpk" \
+  "fn-knock-lite-${VERSION}-fnos-arm64.fpk" \
   "fn-knock-linux-${VERSION}-amd64.tar.gz" \
   "fn-knock-linux-${VERSION}-amd64.tar.gz.sha256" \
   "fn-knock-linux-${VERSION}-arm64.tar.gz" \
@@ -111,7 +113,8 @@ jq -e \
     .channel == "stable" and
     .prerelease == false and
     .control_api_version == $control_api_version and
-    (.artifacts | length) == 24 and
+    (.artifacts | length) == 26 and
+    ([.artifacts[] | select(.platform == "fnos" and .variant == "lite")] | length) == 2 and
     ([.artifacts[] | select(.platform == "netbsd") | .architecture] == ["amd64"]) and
     ([.artifacts[].name | endswith(".sha256") or endswith(".json")] | any | not) and
     ([.artifacts[].name | select(startswith("app-meta-"))] | length) == 2 and
@@ -125,8 +128,8 @@ jq -e \
     .docker.platforms == ["linux/amd64", "linux/arm64", "linux/arm/v7"]
   ' \
   "${ASSETS_DIR}/release-manifest.json" >/dev/null
-[ "$(wc -l < "${ASSETS_DIR}/SHA256SUMS" | tr -d ' ')" = "25" ] || \
-  fail "SHA256SUMS does not cover 24 public deliverables and release-manifest.json"
+[ "$(wc -l < "${ASSETS_DIR}/SHA256SUMS" | tr -d ' ')" = "27" ] || \
+  fail "SHA256SUMS does not cover 26 public deliverables and release-manifest.json"
 if find "${ASSETS_DIR}" -maxdepth 1 -type f \
   \( -name '*.sha256' -o \( -name '*.json' ! -name 'release-manifest.json' \) \) |
     grep -q .
@@ -161,6 +164,6 @@ jq -e \
 run_finalize >/dev/null
 
 printf 'unexpected\n' > "${ASSETS_DIR}/unexpected.bin"
-expect_failure "exactly 24 deliverables" run_finalize
+expect_failure "exactly 26 deliverables" run_finalize
 
 printf '[test-release-finalize] all inventory tests passed\n'

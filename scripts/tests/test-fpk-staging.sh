@@ -76,6 +76,11 @@ make_elf "${RUNTIME_DIR}/server/go-reauth-proxy-linux-arm64" arm64
 make_elf "${RUST_DIR}/server-admin-rs-linux-amd64" amd64
 make_elf "${RUST_DIR}/server-admin-rs-linux-arm64" arm64
 
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=FPK-Test/ \
+  -keyout "${WORK_DIR}/developer.key" -out "${WORK_DIR}/developer.crt" 2>/dev/null
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=Wrong-FPK-Test/ \
+  -keyout "${WORK_DIR}/wrong.key" -out "${WORK_DIR}/wrong.crt" 2>/dev/null
+
 cat > "${FNPACK_BIN}" <<'FNPACK'
 #!/bin/bash
 set -euo pipefail
@@ -86,7 +91,53 @@ if [ "${FAKE_FNPACK_EXTRA_GATEWAY:-0}" = "1" ]; then
   cp app/server/server-admin-rs app/server/go-reauth-proxy-linux-extra
 fi
 tar -czf app.tgz -C app .
-tar -czf fn-knock.fpk manifest app.tgz
+if [ "${FAKE_FNPACK_UNSIGNED:-0}" = "1" ]; then
+  tar -czf fn-knock.fpk manifest app.tgz
+  exit 0
+fi
+test "$1" = build
+test "$4" = --key
+test "$6" = --cert
+python3 - "$5" "$7" <<'PYTHON'
+import base64
+import hashlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+
+key, cert = sys.argv[1:]
+paths = [Path("manifest"), Path("app.tgz")]
+index = json.dumps({"version": 1, "hash": "sha256", "files": [
+    {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    for path in paths
+]}).encode()
+der = subprocess.check_output(["openssl", "x509", "-in", cert, "-outform", "DER"])
+fingerprint = hashlib.sha256(der).hexdigest()
+signed = b"FNPACK-SIGNATURE-V1\n" + fingerprint.encode() + b"\n" + index
+signature = subprocess.check_output(["openssl", "dgst", "-sha256", "-sign", key], input=signed)
+metadata = {
+    "developer.crt": Path(cert).read_bytes(),
+    "checksums.json": index,
+    "signature.json": json.dumps({
+        "version": 1, "algorithm": "RSA-SHA256",
+        "certificate_sha256": fingerprint, "signature": base64.b64encode(signature).decode(),
+    }).encode(),
+}
+if Path("manifest").read_text().startswith("appname=fn-knock-lite\n"):
+    app = "fn-knock-lite"
+else:
+    app = "fn-knock"
+with tarfile.open(f"{app}.fpk", "w:gz") as archive:
+    for path in paths:
+        archive.add(path)
+    for name, data in metadata.items():
+        member = tarfile.TarInfo(f"META-INF/{name}")
+        member.size = len(data)
+        archive.addfile(member, io.BytesIO(data))
+PYTHON
 FNPACK
 chmod 755 "${FNPACK_BIN}"
 
@@ -97,6 +148,8 @@ run_fpk() {
   FN_KNOCK_FPK_SOURCE_DIR="${SOURCE_DIR}" \
   FN_KNOCK_FPK_OUTPUT_DIR="${ARTIFACTS_DIR}/fpk" \
   FN_KNOCK_FNPACK_BIN="${FNPACK_BIN}" \
+  FN_KNOCK_FPK_CERT="${WORK_DIR}/developer.crt" \
+  FN_KNOCK_FPK_KEY="${TEST_FPK_KEY:-${WORK_DIR}/developer.key}" \
     bash "${ROOT_DIR}/scripts/fn-knock-package-fpk.sh"
 }
 
@@ -126,6 +179,33 @@ if printf '%s\n' "${payload_listing}" | grep -Eq '(^|/)\.DS_Store$|(^|/)\._'; th
   fail "FPK must omit macOS metadata files"
 fi
 
+signed="${ARTIFACTS_DIR}/fpk/fn-knock-${VERSION}-fnos-amd64.fpk"
+expect_failure "FPK signer differs" python3 "${ROOT_DIR}/scripts/verify-fpk.py" \
+  --cert "${WORK_DIR}/wrong.crt" "${signed}"
+python3 - "${signed}" "${WORK_DIR}/tampered.fpk" <<'PYTHON'
+import io
+import sys
+import tarfile
+with tarfile.open(sys.argv[1], "r:gz") as trusted, tarfile.open(sys.argv[2], "w:gz") as altered:
+    for member in trusted:
+        data = trusted.extractfile(member).read()
+        if member.name == "app.tgz":
+            data = b"x" + data[1:]
+        altered.addfile(member, io.BytesIO(data))
+PYTHON
+expect_failure "signed FPK file mismatch: app.tgz" python3 "${ROOT_DIR}/scripts/verify-fpk.py" \
+  --cert "${WORK_DIR}/developer.crt" "${WORK_DIR}/tampered.fpk"
+
+sed -i.bak 's/^appname=fn-knock$/appname=fn-knock-lite/' "${SOURCE_DIR}/manifest"
+FN_KNOCK_APP_NAME=fn-knock-lite run_fpk >/dev/null
+for arch in amd64 arm64; do
+  test -s "${ARTIFACTS_DIR}/fpk/fn-knock-lite-${VERSION}-fnos-${arch}.fpk"
+  test -s "${ARTIFACTS_DIR}/fpk/fn-knock-${VERSION}-fnos-${arch}.fpk"
+done
+mv "${SOURCE_DIR}/manifest.bak" "${SOURCE_DIR}/manifest"
+
+TEST_FPK_KEY="${WORK_DIR}/missing.key" expect_failure "FPK signing requires" run_fpk
+FAKE_FNPACK_UNSIGNED=1 expect_failure "missing FPK signature metadata" run_fpk
 expect_failure "unexpected FPK platform" run_fpk_wrong_platform
 expect_failure \
   "contains gateways for more than one architecture" \

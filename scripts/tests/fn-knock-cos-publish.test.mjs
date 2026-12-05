@@ -263,6 +263,53 @@ const oldPointers = (plan) => {
   return values;
 };
 
+test("verifies GitHub-only Lite FPKs without indexing them in COS", async (context) => {
+  const fixture = await createFixture();
+  context.after(() => rm(fixture.root, { recursive: true, force: true }));
+  const manifestPath = join(fixture.assetsDir, "release-manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  for (const architecture of ["amd64", "arm64"]) {
+    const name = `fn-knock-lite-${VERSION}-fnos-${architecture}.fpk`;
+    const body = Buffer.from(`fixture:${name}\n`);
+    await writeFile(join(fixture.assetsDir, name), body);
+    manifest.artifacts.push({
+      name,
+      platform: "fnos",
+      architecture,
+      variant: "lite",
+      size: body.length,
+      sha256: sha256(body),
+    });
+  }
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const plan = await buildFixturePlan(fixture);
+  assert.equal(plan.manifest.artifacts.length, 26);
+  assert.equal(plan.versionObjects.length, 27);
+  assert.ok(
+    plan.versionObjects.every(
+      (object) => !object.key.includes("fn-knock-lite"),
+    ),
+  );
+  assert.match(plan.latestCore.packages.fpk.arm64.file_name, /^fn-knock-\d/);
+
+  const missingLite = manifest.artifacts.pop();
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  await assert.rejects(
+    buildFixturePlan(fixture),
+    /expected 24- or 26-file release/,
+  );
+  manifest.artifacts.push(missingLite);
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  await writeFile(
+    join(fixture.assetsDir, missingLite.name),
+    Buffer.alloc(missingLite.size),
+  );
+  await assert.rejects(
+    buildFixturePlan(fixture),
+    /SHA-256 mismatch.*fn-knock-lite/,
+  );
+});
+
 test("builds a complete 24-package COS plan", async (context) => {
   const fixture = await createFixture();
   context.after(() => rm(fixture.root, { recursive: true, force: true }));

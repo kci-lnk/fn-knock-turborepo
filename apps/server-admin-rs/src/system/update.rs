@@ -763,8 +763,13 @@ impl UpdateManager {
             inner.download.status = "installing".to_string();
             inner.download.error = None;
         }
-        let result =
-            self.write_and_launch_install_script(&downloaded_path, &install_env, &translator);
+        let result = self.write_and_launch_install_script(
+            &downloaded_path,
+            &target_package.sha256,
+            &manifest.version,
+            &install_env,
+            &translator,
+        );
         if let Err(message) = &result {
             self.set_download_error(message);
             let _ = state
@@ -1008,6 +1013,8 @@ impl UpdateManager {
     fn write_and_launch_install_script(
         &self,
         downloaded_path: &Path,
+        expected_sha256: &str,
+        expected_version: &str,
         install_env: &str,
         translator: &Translator,
     ) -> Result<(), String> {
@@ -1016,7 +1023,12 @@ impl UpdateManager {
         fs::write(&self.install_env_path, install_env).map_err(|error| error.to_string())?;
         let quoted_path = shell_quote_path(downloaded_path);
         let quoted_env_path = shell_quote_path(&self.install_env_path);
-        let script = build_install_script(&quoted_path, &quoted_env_path);
+        let script = build_install_script(
+            &quoted_path,
+            &quoted_env_path,
+            expected_sha256,
+            expected_version,
+        );
         fs::write(&script_path, script).map_err(|error| error.to_string())?;
         #[cfg(unix)]
         {
@@ -1048,7 +1060,14 @@ fi"#
     }
 }
 
-fn build_install_script(quoted_package_path: &str, quoted_env_path: &str) -> String {
+fn build_install_script(
+    quoted_package_path: &str,
+    quoted_env_path: &str,
+    expected_sha256: &str,
+    expected_version: &str,
+) -> String {
+    let quoted_sha256 = shell_quote_path(Path::new(&expected_sha256.to_ascii_lowercase()));
+    let quoted_version = shell_quote_path(Path::new(expected_version));
     format!(
         r#"#!/bin/sh
 set -eu
@@ -1062,15 +1081,29 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
-restart_after_failure() {{
+# Keep a byte-for-byte copy outside the app's data directory throughout the
+# uninstall and install. Verify the copy before touching the installed app.
+stage_dir="$(mktemp -d /tmp/fn-knock-update.XXXXXXXX)"
+restart_on_failure=0
+cleanup_update() {{
   status="$?"
   trap - EXIT
-  if [ "$status" -ne 0 ] && [ -f /var/apps/fn-knock/manifest ]; then
+  rm -rf -- "$stage_dir"
+  if [ "$status" -ne 0 ] && [ "$restart_on_failure" -eq 1 ] && [ -f /var/apps/fn-knock/manifest ]; then
     appcenter-cli start fn-knock >/dev/null 2>&1 || true
   fi
   exit "$status"
 }}
-trap restart_after_failure EXIT
+trap cleanup_update EXIT
+package="$stage_dir/fn-knock.fpk"
+install_env="$stage_dir/install.env"
+cp -- {quoted_package_path} "$package"
+actual_sha256="$(sha256sum "$package")"
+if [ "${{actual_sha256%% *}}" != {quoted_sha256} ]; then
+  echo "The staged FPK checksum does not match the update manifest." >&2
+  exit 1
+fi
+cp -- {quoted_env_path} "$install_env"
 
 resolve_install_volume() {{
   volume=""
@@ -1093,7 +1126,7 @@ stage_lifecycle_entrypoint() {{
   [ -f "$lifecycle_main" ] || return 0
   lifecycle_next="${{lifecycle_main}}.update-next"
   rm -f "$lifecycle_next"
-  if ! tar -xOzf {quoted_package_path} cmd/main > "$lifecycle_next"; then
+  if ! tar -xOzf "$package" cmd/main > "$lifecycle_next"; then
     rm -f "$lifecycle_next"
     return 1
   fi
@@ -1129,22 +1162,27 @@ start_installed_application() {{
 
 install_volume="$(resolve_install_volume)"
 stage_lifecycle_entrypoint
+restart_on_failure=1
 appcenter-cli stop fn-knock
 appcenter-cli uninstall fn-knock
+if [ -f /var/apps/fn-knock/manifest ]; then
+  echo "App Center did not uninstall the old fn-knock package." >&2
+  exit 1
+fi
 mkdir -p /tmp/appcenter
 if [ -n "$install_volume" ]; then
   echo "Using appcenter volume: $install_volume"
-  appcenter-cli install-fpk {quoted_package_path} --env {quoted_env_path} --volume "$install_volume"
+  appcenter-cli install-fpk "$package" --env "$install_env" --volume "$install_volume"
 else
-  appcenter-cli install-fpk {quoted_package_path} --env {quoted_env_path}
+  appcenter-cli install-fpk "$package" --env "$install_env"
 fi
 # Some App Center versions print an installation error but exit successfully.
-if [ ! -f /var/apps/fn-knock/manifest ]; then
-  echo "App Center did not install fn-knock. See the install-fpk error above." >&2
+if [ ! -f /var/apps/fn-knock/manifest ] ||
+   [ "$(sed -n 's/^version[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p' /var/apps/fn-knock/manifest)" != {quoted_version} ]; then
+  echo "App Center did not install the requested fn-knock version. See the install-fpk result above." >&2
   exit 1
 fi
 start_installed_application
-trap - EXIT
 "#
     )
 }
@@ -1929,14 +1967,19 @@ mod tests {
 
     #[test]
     fn install_script_aborts_when_stop_or_uninstall_fails() {
-        let script = build_install_script("'/tmp/update.fpk'", "'/tmp/install.env'");
+        let script = build_install_script(
+            "'/tmp/update.fpk'",
+            "'/tmp/install.env'",
+            &"a".repeat(64),
+            "2.5.13",
+        );
         assert!(script.contains("appcenter-cli stop fn-knock\n"));
         assert!(script.contains("appcenter-cli uninstall fn-knock\n"));
         assert!(!script.contains("appcenter-cli stop fn-knock || true"));
         assert!(!script.contains("appcenter-cli uninstall fn-knock || true"));
-        assert!(script.contains("trap restart_after_failure EXIT"));
+        assert!(script.contains("trap cleanup_update EXIT"));
         assert!(script.contains("appcenter-cli start fn-knock >/dev/null 2>&1 || true"));
-        assert!(script.contains("tar -xOzf '/tmp/update.fpk' cmd/main"));
+        assert!(script.contains("tar -xOzf \"$package\" cmd/main"));
         assert!(script.contains("/bin/bash -n \"$lifecycle_next\""));
         assert!(script.contains("rm -f \"$lifecycle_next\""));
         assert!(script.contains("start_installed_application"));
@@ -1967,12 +2010,121 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn installer_passes_the_verified_fpk_unchanged_after_uninstall() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let sandbox = tempfile::tempdir().unwrap();
+        let root = sandbox.path();
+        let installed = root.join("installed");
+        let bin = root.join("bin");
+        let downloaded = root.join("download.fpk");
+        let trusted = root.join("trusted.fpk");
+        let env_file = root.join("install.env");
+        let version = "2.5.12";
+        fs::create_dir_all(installed.join("cmd")).unwrap();
+        fs::write(installed.join("cmd/main"), "#!/bin/bash\nexit 0\n").unwrap();
+        fs::write(installed.join("manifest"), "version=2.5.11\n").unwrap();
+        fs::write(&env_file, "wizard_backend_port=7998\n").unwrap();
+        fs::create_dir(&bin).unwrap();
+        if let Some(package) = std::env::var_os("FN_KNOCK_TEST_SIGNED_FPK") {
+            fs::copy(package, &downloaded).unwrap();
+        } else {
+            fs::create_dir(root.join("META-INF")).unwrap();
+            fs::write(root.join("META-INF/signature.json"), "{}").unwrap();
+            assert!(
+                Command::new("tar")
+                    .current_dir(root)
+                    .args(["-czf", "download.fpk", "-C"])
+                    .arg(&installed)
+                    .args(["cmd", "-C"])
+                    .arg(root)
+                    .arg("META-INF")
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        fs::copy(&downloaded, &trusted).unwrap();
+        let sha256 = compute_file_sha256(&trusted).unwrap();
+        for (name, script) in [
+            ("id", "#!/bin/sh\necho 0\n"),
+            ("sleep", "#!/bin/sh\nexit 0\n"),
+            (
+                "appcenter-cli",
+                r#"#!/bin/sh
+set -eu
+printf '%s\n' "$1" >> "$SANDBOX/calls"
+case "$1" in
+  stop) ;;
+  uninstall) rm "$SANDBOX/installed/manifest" "$SANDBOX/download.fpk" "$SANDBOX/install.env" ;;
+  install-fpk)
+    cmp "$2" "$SANDBOX/trusted.fpk"
+    test "$3" = --env
+    grep -qx wizard_backend_port=7998 "$4"
+    printf '%s\n' "$2" > "$SANDBOX/staged-path"
+    printf 'version      = 2.5.12\n' > "$SANDBOX/installed/manifest"
+    ;;
+  status) echo running ;;
+  *) exit 1 ;;
+esac
+"#,
+            ),
+        ] {
+            let executable = bin.join(name);
+            fs::write(&executable, script).unwrap();
+            fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )))
+        .unwrap();
+        let run = |expected_sha256: &str| {
+            let script = build_install_script(
+                &shell_quote_path(&downloaded),
+                &shell_quote_path(&env_file),
+                expected_sha256,
+                version,
+            )
+            .replace("/var/apps/fn-knock", installed.to_str().unwrap())
+            .replace("/vol[1-9]*", root.join("vol[1-9]*").to_str().unwrap())
+            .replace("/tmp/appcenter", root.join("appcenter").to_str().unwrap());
+            Command::new("/bin/sh")
+                .args(["-c", &script])
+                .env("SANDBOX", root)
+                .env("PATH", &path)
+                .output()
+                .unwrap()
+        };
+
+        let invalid = run(&"0".repeat(64));
+        assert!(!invalid.status.success());
+        assert!(String::from_utf8_lossy(&invalid.stderr).contains("checksum does not match"));
+        assert!(!root.join("calls").exists());
+
+        let valid = run(&sha256);
+        assert!(
+            valid.status.success(),
+            "stdout: {}; stderr: {}",
+            String::from_utf8_lossy(&valid.stdout),
+            String::from_utf8_lossy(&valid.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("calls")).unwrap(),
+            "stop\nuninstall\ninstall-fpk\nstatus\n"
+        );
+        assert!(!downloaded.exists());
+        let staged_path = fs::read_to_string(root.join("staged-path")).unwrap();
+        assert!(!Path::new(staged_path.trim()).exists());
+    }
+
     #[test]
     fn shell_paths_are_single_quoted_without_expansion_gaps() {
         let quoted = shell_quote_path(Path::new("/tmp/a'$(touch injected).fpk"));
         assert_eq!(quoted, "'/tmp/a'\"'\"'$(touch injected).fpk'");
-        let script = build_install_script(&quoted, "'/tmp/install.env'");
-        assert!(script.contains(&format!("install-fpk {quoted} --env")));
+        let script = build_install_script(&quoted, "'/tmp/install.env'", &"a".repeat(64), "2.5.13");
+        assert!(script.contains(&format!("cp -- {quoted} \"$package\"")));
     }
 
     #[test]

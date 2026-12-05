@@ -202,6 +202,14 @@ fn open_directory(path: &str) -> io::Result<OwnedFd> {
 }
 
 fn file_entry(path: &str, name: &str, metadata: Stat) -> FileEntry {
+    let mode = Mode::from_raw_mode(metadata.st_mode).as_raw_mode();
+    // These Unix targets expose a 16-bit mode_t; the API uses u32.
+    #[cfg(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "dragonfly"
+    ))]
+    let mode = u32::from(mode);
     let kind = match FileType::from_raw_mode(metadata.st_mode) {
         FileType::RegularFile => EntryKind::File,
         FileType::Directory => EntryKind::Directory,
@@ -226,7 +234,7 @@ fn file_entry(path: &str, name: &str, metadata: Stat) -> FileEntry {
             metadata.st_ctime,
             metadata.st_ctime_nsec
         ),
-        mode: Some(Mode::from_raw_mode(metadata.st_mode).as_raw_mode().into()),
+        mode: Some(mode),
     }
 }
 

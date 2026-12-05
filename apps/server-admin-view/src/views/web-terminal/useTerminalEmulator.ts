@@ -160,9 +160,18 @@ export function useTerminalEmulator({
     // Ghostty 0.4 reset() replaces wasmTerm without updating SelectionManager's
     // reference. Reset the parser in place so selection never reads freed memory.
     term.clearSelection();
+    // Erase both screens before RIS. Erasing after RIS can leave old rows
+    // in Ghostty's reflow data even though the viewport looks empty.
+    const eraseScreenAndScrollback = "\u001b[2J\u001b[3J";
     runTerminalInternalMutation(
       () => {
-        term?.write("\u001bc\u001b[2J\u001b[3J\u001b[H");
+        term?.write(
+          "\u001b[?47h" +
+            eraseScreenAndScrollback +
+            "\u001b[?47l" +
+            eraseScreenAndScrollback +
+            "\u001bc\u001b[H",
+        );
       },
       { dropResponses: true },
     );

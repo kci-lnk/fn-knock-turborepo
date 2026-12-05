@@ -1,6 +1,8 @@
 import { computed, createApp, h, nextTick, onMounted, ref } from "vue";
 import { createFnKnockI18n } from "@fn-knock/i18n/vue/admin";
 import "/src/assets/index.css";
+import "vue-sonner/style.css";
+import { Toaster } from "vue-sonner";
 import TerminalFilesPanel from "/src/views/web-terminal/TerminalFilesPanel.vue";
 import { useTerminalFiles } from "/src/views/web-terminal/useTerminalFiles.ts";
 import { useTerminalEmulator } from "/src/views/web-terminal/useTerminalEmulator.ts";
@@ -370,6 +372,7 @@ createApp({
             ref: emulator.terminalMountRef,
             style: "width:100%;height:100%",
           }),
+          h(Toaster, { position: "bottom-center" }),
           files.open.value
             ? h(
                 "div",

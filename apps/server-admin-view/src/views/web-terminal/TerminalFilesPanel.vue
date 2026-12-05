@@ -6,12 +6,14 @@ import {
   ArrowDownUp,
   ArrowUp,
   Check,
+  ClipboardCopy,
   Copy,
   CornerDownLeft,
   Download,
   File,
   FileArchive,
   Folder,
+  FolderUp,
   Link2,
   LoaderCircle,
   MoreHorizontal,
@@ -22,6 +24,8 @@ import {
   Upload,
   X,
 } from "lucide-vue-next";
+import { copyTextToClipboard } from "@admin-shared/utils/copyTextToClipboard";
+import { toast } from "@admin-shared/utils/toast";
 import { Button } from "@/components/ui/button";
 import {
   Breadcrumb,
@@ -47,7 +51,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
-import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -77,12 +80,11 @@ const {
   listing,
   listingLoading,
   listingError,
+  scrollPositions,
   selected,
   selectedEntries,
   showCheckboxes,
   issues,
-  successes,
-  completedItems,
   operation,
   availableClipboard,
   load,
@@ -101,6 +103,7 @@ const {
   archive,
 } = props.controller;
 const input = ref<HTMLInputElement>();
+const listViewport = ref<HTMLElement>();
 const pathInput = ref("");
 const pathEditing = ref(false);
 const id = useId();
@@ -118,6 +121,9 @@ const dialog = ref<
   | { kind: "delete"; entries: TerminalFileEntry[] }
   | null
 >(null);
+
+const entryLabelClass =
+  "flex h-8 w-full min-w-0 items-center gap-1.5 px-0 text-xs";
 
 const sortColumns = [
   { key: "name", class: "min-w-0" },
@@ -207,11 +213,36 @@ watch(
   },
 );
 
+watch(
+  [listViewport, () => listing.value?.path, scrollPositions],
+  ([viewport, path, positions], _, onCleanup) => {
+    if (!viewport || !path) return;
+    let active = true;
+    let restored = false;
+    onCleanup(() => {
+      // The old rows are still mounted when the directory changes.
+      if (restored) positions.set(path, viewport.scrollTop);
+      active = false;
+    });
+    void nextTick(() => {
+      if (!active) return;
+      viewport.scrollTop = positions.get(path) ?? 0;
+      restored = true;
+    });
+  },
+);
+
 function selectAll(value: boolean | "indeterminate") {
   // A single update keeps selection cheap even in a large directory.
   selected.value = new Set(
     value === true ? displayedEntries.value.map(({ path }) => path) : [],
   );
+}
+
+async function clearSelection() {
+  selectAll(false);
+  await nextTick();
+  document.getElementById(id + "-multi-select")?.focus();
 }
 
 async function goToPath() {
@@ -369,6 +400,23 @@ function startDownload(url: string, name: string) {
 function downloadFile(entry: TerminalFileEntry) {
   const url = download(entry);
   if (url) startDownload(url, entry.name);
+}
+
+async function copyPaths(entries: TerminalFileEntry[]) {
+  const paths = entries.map(({ path }) => path).join("\n");
+  try {
+    const { method } = await copyTextToClipboard(paths, {
+      strategy: "write-text-first",
+      verify: false,
+    });
+    if (method === "clipboard.writeText") {
+      toast.success(t("admin.webTerminal.copyCompleted"));
+    } else {
+      toast.info(t("admin.webTerminal.copyAttempted"));
+    }
+  } catch {
+    toast.error(t("admin.webTerminal.copyFailed"));
+  }
 }
 
 async function downloadZip(entries: TerminalFileEntry[]) {
@@ -696,11 +744,11 @@ async function submitRename() {
             class="flex min-h-8 cursor-pointer items-center gap-1.5 text-xs"
             :for="id + '-multi-select'"
           >
-            <Switch
+            <Checkbox
               :id="id + '-multi-select'"
               :model-value="showCheckboxes"
               :disabled="blocked"
-              @update:model-value="setCheckboxes"
+              @update:model-value="setCheckboxes($event === true)"
             />
             {{ text("multiSelect") }}
           </label>
@@ -711,10 +759,7 @@ async function submitRename() {
         class="flex flex-wrap items-center gap-1 rounded-md border border-border bg-muted/30 p-1.5"
       >
         <span class="min-w-0 flex-1 text-xs">{{
-          text(
-            availableClipboard.action === "move" ? "cutReady" : "copyReady",
-            { count: availableClipboard.entries.length },
-          )
+          text("pendingPaste", { count: availableClipboard.entries.length })
         }}</span>
         <Button size="sm" :disabled="blocked" @click="paste">{{
           text("paste")
@@ -734,6 +779,13 @@ async function submitRename() {
         <span class="mr-1 text-xs text-muted-foreground">{{
           text("selected", { count: selectedEntries.length })
         }}</span>
+        <Button
+          variant="ghost"
+          size="sm"
+          :disabled="blocked"
+          @click="clearSelection"
+          >{{ text("clearSelection") }}</Button
+        >
         <Button
           variant="outline"
           size="sm"
@@ -798,20 +850,10 @@ async function submitRename() {
       />
     </div>
     <div
-      v-if="issues.length || successes"
+      v-if="issues.length"
       class="max-h-32 shrink-0 overflow-y-auto border-b border-border/70 px-3 py-2 text-xs"
       role="status"
     >
-      <details v-if="successes" class="text-muted-foreground">
-        <summary class="cursor-pointer">
-          {{ text("completed", { count: successes }) }}
-        </summary>
-        <ul class="space-y-1 break-all pt-1">
-          <li v-for="(path, index) in completedItems" :key="index">
-            {{ path }}
-          </li>
-        </ul>
-      </details>
       <div
         v-for="issue in issues"
         :key="`${issue.path}:${issue.code}`"
@@ -843,6 +885,8 @@ async function submitRename() {
     </div>
 
     <div
+      ref="listViewport"
+      data-slot="terminal-files-scroll"
       class="min-h-0 flex-1 overflow-auto overscroll-contain px-1.5"
       :aria-busy="listingLoading"
     >
@@ -867,7 +911,7 @@ async function submitRename() {
               <Button
                 variant="ghost"
                 size="sm"
-                class="h-8 w-full justify-start gap-1 px-0.5 text-xs"
+                class="h-8 w-full justify-start gap-1 px-0 text-xs has-[>svg]:px-0"
                 :class="{ 'justify-end': key === 'size' }"
                 @click="changeSort(key)"
               >
@@ -876,6 +920,7 @@ async function submitRename() {
                   :is="sortDescending ? ArrowDown : ArrowUp"
                   v-if="sortField === key"
                   class="size-3"
+                  :class="{ 'order-first': key === 'size' }"
                 />
               </Button>
             </TableHead>
@@ -885,6 +930,31 @@ async function submitRename() {
           </TableRow>
         </TableHeader>
         <TableBody>
+          <TableRow v-if="listing?.parent">
+            <TableCell v-if="showCheckboxes" />
+            <TableCell class="min-w-0 px-1 py-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                type="button"
+                :class="entryLabelClass"
+                class="justify-start has-[>svg]:px-0"
+                :aria-label="text('parent')"
+                :title="listing.parent"
+                :disabled="blocked"
+                @click="listing?.parent && load(listing.parent)"
+              >
+                <FolderUp
+                  class="size-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <span>..</span>
+              </Button>
+            </TableCell>
+            <TableCell class="hidden @xs/files:table-cell" />
+            <TableCell class="hidden @sm/files:table-cell" />
+            <TableCell />
+          </TableRow>
           <TableRow
             v-for="entry in displayedEntries"
             :key="entry.path"
@@ -901,7 +971,7 @@ async function submitRename() {
                 @update:model-value="setSelected(entry.path, $event === true)"
               />
             </TableCell>
-            <TableCell class="min-w-0 px-1 py-1.5">
+            <TableCell class="min-w-0 px-1 py-2">
               <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
               <form
                 v-if="renameDraft?.entry.path === entry.path"
@@ -958,7 +1028,8 @@ async function submitRename() {
                 v-else-if="entry.kind === 'directory'"
                 variant="ghost"
                 size="sm"
-                class="h-8 w-full min-w-0 justify-start gap-1.5 px-0 text-xs"
+                :class="entryLabelClass"
+                class="justify-start has-[>svg]:px-0"
                 :title="entry.name"
                 :disabled="blocked"
                 @click.stop="openDirectory(entry, $event)"
@@ -968,11 +1039,7 @@ async function submitRename() {
                   >{{ entry.name }}</span
                 >
               </Button>
-              <span
-                v-else
-                class="flex min-w-0 items-center gap-1.5 text-xs"
-                :title="entry.name"
-              >
+              <span v-else :class="entryLabelClass" :title="entry.name">
                 <component
                   :is="entry.kind === 'link' ? Link2 : File"
                   class="size-4 shrink-0 text-muted-foreground"
@@ -1045,6 +1112,16 @@ async function submitRename() {
                             count: menuTargets(entry).length,
                           })
                         : text("copy")
+                    }}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem @select="copyPaths(menuTargets(entry))">
+                    <ClipboardCopy class="size-4" />
+                    {{
+                      menuTargets(entry).length > 1
+                        ? text("copyPathCount", {
+                            count: menuTargets(entry).length,
+                          })
+                        : text("copyPath")
                     }}
                   </DropdownMenuItem>
                   <DropdownMenuItem

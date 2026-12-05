@@ -6,6 +6,8 @@ import {
   watch,
   type Ref,
 } from "vue";
+import { browserT } from "@fn-knock/i18n/vue/admin";
+import { toast } from "vue-sonner";
 import {
   TerminalFilesAPI,
   type TerminalFileAttachment,
@@ -26,6 +28,7 @@ export interface TerminalFileIssue {
   path: string;
   code: string;
   retry?: (name: string) => Promise<void>;
+  clipboardId?: symbol;
 }
 
 const selection = (entry: TerminalFileEntry) => ({
@@ -40,13 +43,13 @@ export function useTerminalFiles(
   const listing = shallowRef<TerminalFileListing | null>(null);
   const listingLoading = ref(false);
   const listingError = ref("");
+  const scrollPositions = shallowRef(new Map<string, number>());
   const selected = shallowRef(new Set<string>());
   const showCheckboxes = ref(false);
   const issues = shallowRef<TerminalFileIssue[]>([]);
-  const completedItems = shallowRef<string[]>([]);
-  const successes = computed(() => completedItems.value.length);
   const operation = shallowRef<OperationInfo | null>(null);
   const clipboard = shallowRef<{
+    id: symbol;
     attachmentKey: string;
     action: PasteAction;
     entries: TerminalFileEntry[];
@@ -55,6 +58,7 @@ export function useTerminalFiles(
   let listRequest: AbortController | undefined;
   let activeOperation: AbortController | undefined;
   let requestedPath: string | undefined;
+  let successfulItems = 0;
 
   const key = computed(() => {
     const current = attachment.value;
@@ -132,9 +136,10 @@ export function useTerminalFiles(
       requestedPath = undefined;
       listing.value = null;
       listingError.value = "";
+      scrollPositions.value = new Map();
       operation.value = null;
       issues.value = [];
-      completedItems.value = [];
+      successfulItems = 0;
       selected.value = new Set();
       showCheckboxes.value = false;
       if (!key.value) open.value = false;
@@ -168,7 +173,12 @@ export function useTerminalFiles(
   function setClipboard(action: PasteAction, entries: TerminalFileEntry[]) {
     const current = attachment.value;
     if (current && entries.length) {
-      clipboard.value = { attachmentKey: key.value, action, entries };
+      clipboard.value = {
+        id: Symbol(),
+        attachmentKey: key.value,
+        action,
+        entries,
+      };
     }
   }
 
@@ -177,7 +187,7 @@ export function useTerminalFiles(
     work: (
       context: TerminalFileAttachment,
       signal: AbortSignal,
-    ) => Promise<void>,
+    ) => Promise<number>,
     {
       retryPath,
       refresh = true,
@@ -191,24 +201,40 @@ export function useTerminalFiles(
       retryPath === undefined
         ? []
         : issues.value.filter((issue) => issue.path !== retryPath);
-    if (retryPath === undefined) completedItems.value = [];
+    if (retryPath === undefined) successfulItems = 0;
     operation.value = { name: label, progress: 0, sending: false };
+    let completed = 0;
     try {
-      await work(current, controller.signal);
+      completed = await work(current, controller.signal);
     } finally {
       if (activeOperation === controller) {
         activeOperation = undefined;
         operation.value = null;
+        if (completed > 0) {
+          successfulItems += completed;
+          const message = browserT("admin.webTerminal.files.completed", {
+            count: successfulItems,
+          });
+          if (issues.value.length) toast.warning(message, { duration: 3_000 });
+          else toast.success(message, { duration: 3_000 });
+        } else if (!controller.signal.aborted) {
+          toast.error(browserT("admin.webTerminal.files.failed"), {
+            duration: 3_000,
+          });
+        }
         if (refresh) await load(listing.value?.path);
       }
     }
   }
 
-  async function command(request: Command, retryPath?: string) {
+  async function command(
+    request: Command,
+    retryPath?: string,
+    clipboardId?: symbol,
+  ) {
     await run(
       request.name || request.directory || "",
       async (current, signal) => {
-        const currentClipboard = clipboard.value;
         const completed = new Set<string>();
         const sources = request.sources ?? [];
         const maxBatch = 100;
@@ -227,17 +253,16 @@ export function useTerminalFiles(
             );
             if (signal.aborted) break;
             const errors: TerminalFileIssue[] = [];
-            const groupCompleted: string[] = [];
             for (const item of result.items) {
               if (!item.errorCode) {
                 completed.add(item.path);
-                groupCompleted.push(item.path);
                 continue;
               }
               const source = group.find(({ path }) => path === item.path);
               errors.push({
                 path: item.path,
                 code: item.errorCode,
+                clipboardId,
                 retry:
                   item.errorCode === "conflict" &&
                   source &&
@@ -246,11 +271,11 @@ export function useTerminalFiles(
                         command(
                           { ...request, sources: [source], name },
                           item.path,
+                          clipboardId,
                         )
                     : undefined,
               });
             }
-            completedItems.value = [...completedItems.value, ...groupCompleted];
             issues.value = [...issues.value, ...errors];
           }
         } catch (reason) {
@@ -265,23 +290,13 @@ export function useTerminalFiles(
             key.value ===
             `${current.targetId}:${current.id}:${current.generation}`
           ) {
-            if (
-              request.action === "move" &&
-              currentClipboard &&
-              clipboard.value === currentClipboard
-            ) {
-              const remaining = currentClipboard.entries.filter(
-                (entry) => !completed.has(entry.path),
-              );
-              clipboard.value = remaining.length
-                ? { ...currentClipboard, entries: remaining }
-                : null;
-            }
+            updateClipboard(clipboardId, (entry) => !completed.has(entry.path));
             selected.value = new Set(
               [...selected.value].filter((path) => !completed.has(path)),
             );
           }
         }
+        return completed.size;
       },
       { retryPath },
     );
@@ -291,11 +306,15 @@ export function useTerminalFiles(
     const pending = availableClipboard.value;
     const directory = listing.value?.path;
     if (pending && directory) {
-      return command({
-        action: pending.action,
-        directory,
-        sources: pending.entries.map(selection),
-      });
+      return command(
+        {
+          action: pending.action,
+          directory,
+          sources: pending.entries.map(selection),
+        },
+        undefined,
+        pending.id,
+      );
     }
   }
 
@@ -308,6 +327,7 @@ export function useTerminalFiles(
       directory,
       async (current, signal) => {
         const maxBytes = listing.value?.maxUploadBytes ?? 0;
+        let completed = 0;
         for (const { file, name } of files) {
           if (signal.aborted) break;
           operation.value = { name, progress: 0, sending: true };
@@ -337,8 +357,7 @@ export function useTerminalFiles(
                 }
               },
             );
-            if (!signal.aborted)
-              completedItems.value = [...completedItems.value, name];
+            if (!signal.aborted) completed++;
           } catch (reason) {
             if (signal.aborted) break;
             const code = errorCode(reason);
@@ -356,6 +375,7 @@ export function useTerminalFiles(
             ];
           }
         }
+        return completed;
       },
       { retryPath },
     );
@@ -372,12 +392,15 @@ export function useTerminalFiles(
             { action: "rename", name, sources: [selection(entry)] },
             signal,
           );
-          if (signal.aborted) return;
+          if (signal.aborted) return 0;
           const item = result.items.find(({ path }) => path === entry.path);
           failure = item ? (item.errorCode ?? "") : "upstream_unavailable";
-          if (!failure) await load(listing.value?.path);
+          if (failure) return 0;
+          await load(listing.value?.path);
+          return 1;
         } catch (reason) {
           if (!signal.aborted) failure = errorCode(reason);
+          return 0;
         }
       },
       { refresh: false },
@@ -398,12 +421,19 @@ export function useTerminalFiles(
             { directory, sources: entries.map(selection) },
             signal,
           );
-          if (!signal.aborted) archive = blob;
+          if (signal.aborted) return 0;
+          archive = blob;
+          return entries.length;
         } catch (reason) {
-          if (signal.aborted) return;
-          issues.value = [
-            { path: extractTerminalFilePath(reason), code: errorCode(reason) },
-          ];
+          if (!signal.aborted) {
+            issues.value = [
+              {
+                path: extractTerminalFilePath(reason),
+                code: errorCode(reason),
+              },
+            ];
+          }
+          return 0;
         }
       },
       { refresh: false },
@@ -411,15 +441,19 @@ export function useTerminalFiles(
     return archive;
   }
 
+  function updateClipboard(
+    clipboardId: symbol | undefined,
+    keep: (entry: TerminalFileEntry) => boolean,
+  ) {
+    const pending = clipboard.value;
+    if (!pending || pending.id !== clipboardId) return;
+    const entries = pending.entries.filter(keep);
+    clipboard.value = entries.length ? { ...pending, entries } : null;
+  }
+
   function skip(issue: TerminalFileIssue) {
     issues.value = issues.value.filter((item) => item !== issue);
-    const pending = clipboard.value;
-    if (pending?.action === "move") {
-      const entries = pending.entries.filter(
-        (entry) => entry.path !== issue.path,
-      );
-      clipboard.value = entries.length ? { ...pending, entries } : null;
-    }
+    updateClipboard(issue.clipboardId, (entry) => entry.path !== issue.path);
   }
 
   function cancel() {
@@ -439,12 +473,11 @@ export function useTerminalFiles(
     listing,
     listingLoading,
     listingError,
+    scrollPositions,
     selected,
     selectedEntries,
     showCheckboxes,
     issues,
-    successes,
-    completedItems,
     operation,
     availableClipboard,
     load,

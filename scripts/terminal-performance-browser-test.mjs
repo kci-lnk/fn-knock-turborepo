@@ -9,6 +9,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   symlink,
   writeFile,
@@ -29,25 +30,76 @@ const fixture = await readFile(
   new URL("./fixtures/terminal-performance-browser.js", import.meta.url),
   "utf8",
 );
-async function verifyFilesPanel(page, directory) {
+async function verifyFilesPanel(page, directory, previousOutputMarker) {
   const archiveDirectory = await mkdtemp(
     join(tmpdir(), "terminal-zip-download-"),
   );
   const viewport = page.viewportSize();
+  let fullSize;
   try {
     await mkdir(join(directory, "logs", "empty"), { recursive: true });
     await writeFile(join(directory, "logs", "event.txt"), "event");
     await writeFile(join(directory, "report.txt"), "report");
     await writeFile(join(directory, "notes.txt"), "n");
 
-    await page.evaluate(
-      (path) => window.terminalPerf.openFiles(path),
-      directory,
+    fullSize = await page.evaluate(async (path) => {
+      const { emulator, openFiles } = window.terminalPerf;
+      const size = emulator.getTerminalSize();
+      await openFiles(path);
+      // Match the file panel's effect on the terminal width.
+      emulator.getTerminal().resize(Math.floor(size.cols * 0.65), size.rows);
+      return size;
+    }, directory);
+    assert.equal(
+      await page.evaluate(
+        (marker) =>
+          window.terminalPerf.emulator.getTerminalText().includes(marker),
+        previousOutputMarker,
+      ),
+      false,
+      "opening the file panel after switching sessions must not show old output",
     );
     const panel = page.getByRole("region", { name: "Files" });
     const row = (name) => panel.getByRole("row").filter({ hasText: name });
     const menuItem = (name) =>
       page.getByRole("menuitem", { name, exact: true });
+    const parentRow = row("..");
+    const parentEntry = parentRow.getByRole("button", {
+      name: "Go to parent directory",
+    });
+    const toggle = panel.getByRole("checkbox", { name: "Multi-select" });
+    const tableCheckboxes = panel.getByRole("table").getByRole("checkbox");
+    const assertNameAlignment = async (names) => {
+      const starts = await Promise.all(
+        names.map(async (name) => {
+          const box = await panel
+            .getByText(name, { exact: true })
+            .boundingBox();
+          assert.ok(box, name);
+          return box.x;
+        }),
+      );
+      for (const start of starts)
+        assert.ok(Math.abs(start - starts[0]) < 1, starts);
+    };
+
+    await parentEntry.waitFor();
+    await assertNameAlignment(["..", "logs", "report.txt"]);
+    await panel.getByText("Multi-select", { exact: true }).click();
+    assert.equal(await tableCheckboxes.count(), 4);
+    assert.equal(await parentRow.getByRole("checkbox").count(), 0);
+    assert.equal(await parentRow.getByRole("button").count(), 1);
+    await panel.getByRole("checkbox", { name: "Select all entries" }).click();
+    await panel.getByText("Selected 3").waitFor();
+    await row("notes.txt").getByRole("checkbox").click();
+    await panel.getByText("Selected 2").waitFor();
+    await panel.getByRole("button", { name: "Clear selection" }).click();
+    await panel.getByText(/Selected \d/).waitFor({ state: "hidden" });
+    assert.equal(await toggle.getAttribute("aria-checked"), "true");
+    assert.equal(await tableCheckboxes.count(), 4);
+    await toggle.click();
+    assert.equal(await tableCheckboxes.count(), 0);
+    assert.equal(await panel.getByText(/Selected \d/).count(), 0);
 
     await panel.getByRole("button", { name: "Size", exact: true }).click();
     assert.equal(
@@ -56,10 +108,11 @@ async function verifyFilesPanel(page, directory) {
         .getAttribute("aria-sort"),
       "ascending",
     );
-    assert.match(await panel.getByRole("row").nth(1).innerText(), /logs/);
-    assert.match(await panel.getByRole("row").nth(2).innerText(), /notes/);
+    assert.match(await panel.getByRole("row").nth(1).innerText(), /\.\./);
+    assert.match(await panel.getByRole("row").nth(2).innerText(), /logs/);
+    assert.match(await panel.getByRole("row").nth(3).innerText(), /notes/);
     await panel.getByRole("button", { name: "Size", exact: true }).click();
-    assert.match(await panel.getByRole("row").nth(2).innerText(), /report/);
+    assert.match(await panel.getByRole("row").nth(3).innerText(), /report/);
 
     const meta = process.platform === "darwin" ? "Meta" : "Control";
     await row("report.txt")
@@ -68,7 +121,42 @@ async function verifyFilesPanel(page, directory) {
     await row("logs")
       .getByRole("button", { name: "logs", exact: true })
       .click({ modifiers: [meta] });
-    assert.equal(await panel.getByRole("checkbox").count(), 0);
+    assert.equal(await tableCheckboxes.count(), 0);
+    if (page.context().browser()?.browserType().name() === "chromium") {
+      await page
+        .context()
+        .grantPermissions(["clipboard-read", "clipboard-write"], {
+          origin: new URL(page.url()).origin,
+        });
+      const absoluteDirectory = await realpath(directory);
+      await row("notes.txt").click({ button: "right" });
+      const copyPath = menuItem("Copy path");
+      assert.equal(await copyPath.locator("svg").count(), 1);
+      await copyPath.click();
+      await page.waitForFunction(
+        async (expected) => (await navigator.clipboard.readText()) === expected,
+        join(absoluteDirectory, "notes.txt"),
+      );
+
+      await row("logs").click({ button: "right" });
+      await menuItem("Copy paths (2 items)").click();
+      await page.waitForFunction(
+        async (expected) => {
+          const copied = (await navigator.clipboard.readText())
+            .split("\n")
+            .sort();
+          return (
+            copied.length === expected.length &&
+            copied.every((path, index) => path === expected[index])
+          );
+        },
+        ["logs", "report.txt"].map((name) => join(absoluteDirectory, name)),
+      );
+      assert.equal(
+        await panel.getByRole("button", { name: "Paste", exact: true }).count(),
+        0,
+      );
+    }
     await row("notes.txt").click({ button: "right" });
     await menuItem("Rename").click();
     const rename = panel.getByRole("textbox", { name: "Rename" });
@@ -88,11 +176,12 @@ async function verifyFilesPanel(page, directory) {
     await rename.fill("memo.txt");
     await rename.press("Enter");
     await row("memo.txt").waitFor();
+    await page.getByText("Completed 1 item(s)", { exact: true }).waitFor();
     await panel.getByText("Selected 2").waitFor();
 
     await row("logs").click({ button: "right" });
     const download = page.waitForEvent("download");
-    await menuItem("Download 2 items as ZIP").click();
+    await menuItem("Archive and download 2 items").click();
     const file = join(archiveDirectory, "files.zip");
     await (await download).saveAs(file);
     const entries = execFileSync("unzip", ["-Z", "-1", file], {
@@ -115,7 +204,7 @@ async function verifyFilesPanel(page, directory) {
 
     await rm(join(directory, "report.txt"));
     await panel
-      .getByRole("button", { name: "Download ZIP", exact: true })
+      .getByRole("button", { name: "Download archive", exact: true })
       .click();
     const failure = panel
       .getByRole("status")
@@ -126,11 +215,11 @@ async function verifyFilesPanel(page, directory) {
     await page.setViewportSize({ width: 375, height: 700 });
     await panel.getByRole("button", { name: "Sort files" }).click();
     await page.getByRole("menuitem", { name: "Modified", exact: true }).click();
-    const toggle = panel.getByRole("switch", { name: "Multi-select" });
     await toggle.click();
-    assert.ok((await panel.getByRole("checkbox").count()) > 0);
+    assert.ok((await tableCheckboxes.count()) > 0);
+    await assertNameAlignment(["..", "logs", "memo.txt"]);
     await toggle.click();
-    assert.equal(await panel.getByRole("checkbox").count(), 0);
+    assert.equal(await tableCheckboxes.count(), 0);
     assert.equal(await panel.getByText(/Selected \d/).count(), 0);
 
     await panel.getByRole("button", { name: /^Edit path/ }).click();
@@ -142,12 +231,113 @@ async function verifyFilesPanel(page, directory) {
     await path.fill(join(directory, "logs"));
     await path.press("Enter");
     await row("event.txt").waitFor();
+    await parentEntry.click();
+    await row("logs").waitFor();
+    await row("logs")
+      .getByRole("button", { name: "logs", exact: true })
+      .click();
+    await row("event.txt").waitFor();
     await panel.getByRole("button", { name: /^Edit path/ }).click();
     await path.fill(directory);
     await panel.getByRole("button", { name: "Go", exact: true }).click();
     await row("logs").waitFor();
+    await row("memo.txt").click({ button: "right" });
+    await menuItem("Copy").click();
+    await panel.getByText("Ready to paste: 1").waitFor();
+    await row("logs")
+      .getByRole("button", { name: "logs", exact: true })
+      .click();
+    const completed = page.getByText("Completed 1 item(s)", { exact: true });
+    await completed.waitFor({ state: "hidden" });
+    const pasteButton = panel.getByRole("button", {
+      name: "Paste",
+      exact: true,
+    });
+    await pasteButton.click();
+    await completed.waitFor();
+    await row("memo.txt").waitFor();
+    await pasteButton.waitFor({ state: "hidden" });
+    assert.equal(await panel.getByText("Ready to paste: 1").count(), 0);
+    await completed.waitFor({ state: "hidden" });
+    const dialog = page.getByRole("dialog");
+    await panel
+      .getByRole("button", { name: "New folder", exact: true })
+      .click();
+    await dialog.getByRole("textbox", { name: "Name" }).fill("new-folder");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await completed.waitFor();
+    await row("new-folder").waitFor();
+    await completed.waitFor({ state: "hidden" });
+
+    await row("new-folder").click({ button: "right" });
+    await menuItem("Delete").click();
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+    await completed.waitFor();
+    await row("new-folder").waitFor({ state: "hidden" });
+    const longDirectory = join(directory, "scroll-fixture");
+    const middleDirectory = join(longDirectory, "folder-18");
+    await mkdir(middleDirectory, { recursive: true });
+    await Promise.all(
+      Array.from({ length: 36 }, async (_, index) => {
+        const suffix = String(index).padStart(2, "0");
+        await mkdir(join(longDirectory, "folder-" + suffix), {
+          recursive: true,
+        });
+        await writeFile(join(middleDirectory, "item-" + suffix), "item");
+      }),
+    );
+    await page.setViewportSize(viewport);
+    await panel.getByRole("button", { name: "Name", exact: true }).click();
+    await panel.getByRole("button", { name: /^Edit path/ }).click();
+    await path.fill(longDirectory);
+    await path.press("Enter");
+
+    const scroll = panel.locator('[data-slot="terminal-files-scroll"]');
+    const offset = () => scroll.evaluate((element) => element.scrollTop);
+    const middleFolder = panel.getByRole("button", {
+      name: "folder-18",
+      exact: true,
+    });
+    await middleFolder.evaluate((element) =>
+      element.scrollIntoView({ block: "center" }),
+    );
+    const parentOffset = await offset();
+    assert.ok(parentOffset > 0);
+    await middleFolder.click();
+    await row("item-00").waitFor();
+    assert.equal(await offset(), 0);
+
+    await row("item-18").evaluate((element) =>
+      element.scrollIntoView({ block: "center" }),
+    );
+    const childOffset = await offset();
+    assert.ok(childOffset > 0);
+    await panel
+      .getByRole("button", { name: "Go to parent directory", exact: true })
+      .first()
+      .click();
+    await middleFolder.waitFor();
+    assert.equal(await offset(), parentOffset);
+    await middleFolder.click();
+    await row("item-00").waitFor();
+    assert.equal(await offset(), childOffset);
+
+    await parentEntry.click();
+    await middleFolder.waitFor();
+    assert.equal(await offset(), parentOffset);
+    await panel.getByRole("button", { name: /^Edit path/ }).click();
+    await path.fill("/");
+    await path.press("Enter");
+    await panel
+      .getByRole("button", { name: "Edit path /", exact: true })
+      .waitFor();
+    assert.equal(await parentRow.count(), 0);
   } finally {
-    await page.evaluate(() => window.terminalPerf.closeFiles());
+    await page.evaluate((size) => {
+      const { emulator, closeFiles } = window.terminalPerf;
+      closeFiles();
+      if (size) emulator.getTerminal().resize(size.cols, size.rows);
+    }, fullSize);
     await page.setViewportSize(viewport);
     await rm(archiveDirectory, { recursive: true, force: true });
   }
@@ -378,6 +568,61 @@ try {
     { selected: "MAIN", alt: "EDIT", main: true, reset: "RESET" },
   );
 
+  // A file panel narrows the terminal after a target switch. Resize must
+  // not bring the previous session's wrapped rows or history back on screen.
+  const resizedAfterReset = await page.evaluate(() => {
+    const { emulator, write } = window.terminalPerf;
+    const term = emulator.getTerminal();
+    const { cols, rows } = term;
+    const previousOutput = Array.from(
+      { length: 100 },
+      (_, index) => "PREVIOUS_SESSION_" + index + " " + "ghost ".repeat(30),
+    ).join("\r\n");
+    const results = ["main", "active-alternate", "inactive-alternate"].map(
+      (screen) => {
+        term.resize(140, 34);
+        emulator.clearTerminal();
+        write(previousOutput);
+        if (screen !== "main") {
+          write("\x1b[?47h\x1b[H" + previousOutput);
+          if (screen === "inactive-alternate") write("\x1b[?47l");
+        }
+        emulator.clearTerminal();
+        write("CURRENT_SESSION");
+        const isCurrentScreen = () =>
+          emulator.getTerminalText().trim() === "CURRENT_SESSION";
+        const before = isCurrentScreen();
+        term.resize(82, 34);
+        const narrowed = isCurrentScreen();
+        term.resize(140, 34);
+        const widened = isCurrentScreen();
+        write("\x1b[?47h");
+        term.resize(82, 34);
+        const alternateEmpty = emulator.getTerminalText().trim() === "";
+        write("\x1b[?47l");
+        return { screen, before, narrowed, widened, alternateEmpty };
+      },
+    );
+    term.resize(cols, rows);
+    emulator.clearTerminal();
+    return results;
+  });
+  for (const {
+    screen,
+    before,
+    narrowed,
+    widened,
+    alternateEmpty,
+  } of resizedAfterReset) {
+    assert.ok(before, screen + ": reset before resizing");
+    assert.ok(narrowed, screen + ": after narrowing");
+    assert.ok(widened, screen + ": after widening");
+    assert.ok(
+      alternateEmpty,
+      screen + ": opening the new session's alternate screen",
+    );
+  }
+
   if (!runtime) {
     const measurements = await page.evaluate(() =>
       window.terminalPerf.benchmark(),
@@ -415,6 +660,14 @@ try {
       ssh = await startTerminalTestSshd();
     }
     for (const transport of ssh ? ["local", "ssh"] : ["local"]) {
+      const previousOutputMarker = "PREVIOUS_TARGET_OUTPUT";
+      if (process.env.TERMINAL_TEST_FILES === "1") {
+        await page.evaluate((marker) => {
+          window.terminalPerf.write(
+            Array.from({ length: 100 }, () => marker.repeat(10)).join("\r\n"),
+          );
+        }, previousOutputMarker);
+      }
       if (transport === "local")
         await page.evaluate(() => window.terminalPerf.startLocal());
       else
@@ -437,7 +690,7 @@ try {
           assert.match(result.disposition, /filename\*=UTF-8''/);
           assert.equal(result.conflict, "conflict");
           assert.deepEqual(result.remaining, []);
-          await verifyFilesPanel(page, directory);
+          await verifyFilesPanel(page, directory, previousOutputMarker);
           console.log(`[terminal files] ${transport} passed`);
         } finally {
           await rm(directory, { recursive: true, force: true });

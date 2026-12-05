@@ -56,6 +56,7 @@ export async function startTerminalTestSshd() {
         "UsePAM no",
         `AllowUsers ${username}`,
         "LogLevel ERROR",
+        "Subsystem sftp internal-sftp",
         "AcceptEnv LANG LC_*",
       ].join("\n") + "\n",
     );

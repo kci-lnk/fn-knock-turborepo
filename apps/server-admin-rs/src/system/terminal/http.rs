@@ -22,7 +22,7 @@ use super::{
 
 const MAX_INPUT_BASE64_BYTES: usize = 87_384;
 
-struct TerminalJson<T>(T);
+pub(super) struct TerminalJson<T>(pub(super) T);
 
 impl<S, T> FromRequest<S> for TerminalJson<T>
 where
@@ -42,7 +42,7 @@ where
     }
 }
 
-struct TerminalQuery<T>(T);
+pub(super) struct TerminalQuery<T>(pub(super) T);
 
 impl<S, T> FromRequestParts<S> for TerminalQuery<T>
 where
@@ -59,7 +59,7 @@ where
     }
 }
 
-struct TerminalId(String);
+pub(super) struct TerminalId(pub(super) String);
 
 impl<S> FromRequestParts<S> for TerminalId
 where
@@ -82,6 +82,7 @@ where
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .merge(super::files::routes())
         .routes(routes!(get_feature_settings, update_feature_settings))
         .routes(routes!(get_local_terminal, update_local_terminal))
         .routes(routes!(create_local_session))
@@ -396,14 +397,17 @@ pub struct TerminalErrorEnvelope {
 
 pub(super) fn terminal_error(error: TerminalError) -> Response {
     let status = match error.code {
-        TerminalErrorCode::FeatureDisabled => StatusCode::FORBIDDEN,
+        TerminalErrorCode::FeatureDisabled | TerminalErrorCode::FilePermissionDenied => {
+            StatusCode::FORBIDDEN
+        }
+        TerminalErrorCode::FileTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         TerminalErrorCode::InvalidRequest
         | TerminalErrorCode::HostKeyRequired
         | TerminalErrorCode::LocalTerminalUnsupported
         | TerminalErrorCode::LocalTerminalRiskAcknowledgementRequired => StatusCode::BAD_REQUEST,
-        TerminalErrorCode::TargetNotFound | TerminalErrorCode::SessionNotFound => {
-            StatusCode::NOT_FOUND
-        }
+        TerminalErrorCode::TargetNotFound
+        | TerminalErrorCode::SessionNotFound
+        | TerminalErrorCode::FileNotFound => StatusCode::NOT_FOUND,
         TerminalErrorCode::AttachmentExpired => StatusCode::GONE,
         TerminalErrorCode::HostKeyMismatch
         | TerminalErrorCode::ControllerConflict
@@ -412,11 +416,16 @@ pub(super) fn terminal_error(error: TerminalError) -> Response {
         | TerminalErrorCode::LocalTerminalRevisionConflict
         | TerminalErrorCode::SessionLimitReached
         | TerminalErrorCode::SessionLost
+        | TerminalErrorCode::FilePartialDelete
+        | TerminalErrorCode::FileEntryChanged
+        | TerminalErrorCode::FileSourceNotRemoved
+        | TerminalErrorCode::FileOutcomeUnknown
         | TerminalErrorCode::Conflict => StatusCode::CONFLICT,
         TerminalErrorCode::AuthenticationFailed => StatusCode::UNAUTHORIZED,
         TerminalErrorCode::PtyRejected
         | TerminalErrorCode::LocalPtyStartFailed
-        | TerminalErrorCode::UpstreamUnavailable => StatusCode::BAD_GATEWAY,
+        | TerminalErrorCode::UpstreamUnavailable
+        | TerminalErrorCode::FileServiceUnavailable => StatusCode::BAD_GATEWAY,
         TerminalErrorCode::LocalShellUnavailable | TerminalErrorCode::ResourceBusy => {
             StatusCode::SERVICE_UNAVAILABLE
         }

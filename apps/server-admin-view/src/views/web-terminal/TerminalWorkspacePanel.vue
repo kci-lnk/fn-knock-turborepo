@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, nextTick } from "vue";
+import { useMediaQuery } from "@vueuse/core";
 import {
   Eye,
   Laptop,
@@ -10,6 +11,13 @@ import {
   ShieldAlert,
 } from "lucide-vue-next";
 import { Button } from "@/components/ui/button";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   toolbarModifierLabels,
@@ -21,6 +29,8 @@ import TerminalContextMenu from "./TerminalContextMenu.vue";
 import TerminalMobileToolbar from "./TerminalMobileToolbar.vue";
 import TerminalSessionToolbar from "./TerminalSessionToolbar.vue";
 import TerminalResourceStatusBar from "./TerminalResourceStatusBar.vue";
+import TerminalFilesPanel from "./TerminalFilesPanel.vue";
+import { useTerminalFiles } from "./useTerminalFiles";
 import TerminalWindowChrome from "./TerminalWindowChrome.vue";
 import type { WebTerminalPageController } from "./useWebTerminalPage";
 
@@ -109,6 +119,34 @@ const selectedTargetEndpoint = computed(() => {
     ? target.executionIdentity
     : `${target.username}@${target.host}:${target.port}`;
 });
+
+const filesAttachment = computed(() => {
+  const attachment = activeAttachment.value;
+  const session = selectedSession.value;
+  if (
+    attachment?.role !== "controller" ||
+    attachment.sessionId !== session?.id ||
+    session?.phase !== "running"
+  ) {
+    return null;
+  }
+  return {
+    id: attachment.id,
+    generation: attachment.generation,
+    targetId: session.targetId,
+  };
+});
+const files = useTerminalFiles(filesAttachment);
+const filesOpen = files.open;
+const wideFilesPanel = useMediaQuery("(min-width: 1024px)");
+const toggleFiles = () => {
+  if (filesAttachment.value) filesOpen.value = !filesOpen.value;
+};
+const closeFiles = async () => {
+  filesOpen.value = false;
+  await nextTick();
+  document.getElementById("terminal-files-trigger")?.focus();
+};
 </script>
 
 <template>
@@ -120,6 +158,9 @@ const selectedTargetEndpoint = computed(() => {
       :create-session="createSession"
       :destroy-selected-session="destroySelectedSession"
       :destroy-session-description="destroySessionDescription"
+      :files-available="!!filesAttachment"
+      :files-open="filesOpen"
+      :toggle-files="toggleFiles"
       :handle-session-tab-change="handleSessionTabChange"
       :is-booting="isBooting"
       :is-creating="isCreating"
@@ -265,103 +306,142 @@ const selectedTargetEndpoint = computed(() => {
 
     <div
       v-show="!isBooting && selectedTarget && selectedSession"
-      :ref="setTerminalPanelRef"
-      :class="[
-        'flex min-h-0 flex-1 flex-col gap-2.5 sm:gap-3',
-        terminalPanelClass,
-      ]"
-      :style="terminalPanelStyle"
+      class="flex min-h-0 min-w-0 flex-1 gap-3"
     >
       <div
-        :ref="setTerminalFrameElement"
+        :ref="setTerminalPanelRef"
         :class="[
-          'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border bg-[#1d1d1f] shadow-[0_14px_34px_rgba(15,23,42,0.18)] transition-[box-shadow,border-color] duration-200',
-          isPinchZooming
-            ? 'border-cyan-400/65 shadow-[0_0_0_1px_rgba(34,211,238,0.26),0_16px_38px_rgba(8,145,178,0.14)]'
-            : 'border-white/8',
+          'flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 sm:gap-3',
+          terminalPanelClass,
         ]"
-        :style="terminalFrameStyle"
-        :title="terminalWindowSubtitle"
+        :style="terminalPanelStyle"
       >
-        <TerminalWindowChrome
-          :fullscreen="isTerminalFullscreen"
-          :fullscreen-label="terminalFullscreenLabel"
-          :title="terminalWindowTitle"
-          :toggle-fullscreen="toggleTerminalFullscreen"
-        />
+        <div
+          :ref="setTerminalFrameElement"
+          :class="[
+            'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border bg-[#1d1d1f] shadow-[0_14px_34px_rgba(15,23,42,0.18)] transition-[box-shadow,border-color] duration-200',
+            isPinchZooming
+              ? 'border-cyan-400/65 shadow-[0_0_0_1px_rgba(34,211,238,0.26),0_16px_38px_rgba(8,145,178,0.14)]'
+              : 'border-white/8',
+          ]"
+          :style="terminalFrameStyle"
+          :title="terminalWindowSubtitle"
+        >
+          <TerminalWindowChrome
+            :fullscreen="isTerminalFullscreen"
+            :fullscreen-label="terminalFullscreenLabel"
+            :title="terminalWindowTitle"
+            :toggle-fullscreen="toggleTerminalFullscreen"
+          />
 
-        <div class="relative min-h-0 flex-1 bg-[#1c1c1e]">
-          <div
-            class="pointer-events-none absolute inset-x-0 top-0 h-px bg-white/4"
-          />
-          <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
-          <div
-            :ref="setTerminalMountElement"
-            class="absolute inset-0 box-border min-h-0 min-w-0 overflow-hidden px-1.5 py-2.5 sm:px-2.5 sm:py-3"
-            @contextmenu.capture="handleTerminalContextMenu"
-          />
-          <TerminalContextMenu
-            :ref="setTerminalContextMenuRef"
-            :can-paste="!!activeAttachment && !readOnly"
-            :has-selection="terminalContextMenuHasSelection"
-            :menu-style="terminalContextMenuStyle"
-            :open="terminalContextMenuOpen"
-            @close="closeTerminalContextMenu"
-            @copy="copyTerminalSelectionFromMenu"
-            @paste="pasteClipboardToTerminal"
-            @copy-all="copyAllTerminalText"
+          <div class="relative min-h-0 flex-1 bg-[#1c1c1e]">
+            <div
+              class="pointer-events-none absolute inset-x-0 top-0 h-px bg-white/4"
+            />
+            <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
+            <div
+              :ref="setTerminalMountElement"
+              class="absolute inset-0 box-border min-h-0 min-w-0 overflow-hidden px-1.5 py-2.5 sm:px-2.5 sm:py-3"
+              @contextmenu.capture="handleTerminalContextMenu"
+            />
+            <TerminalContextMenu
+              :ref="setTerminalContextMenuRef"
+              :can-paste="!!activeAttachment && !readOnly"
+              :has-selection="terminalContextMenuHasSelection"
+              :menu-style="terminalContextMenuStyle"
+              :open="terminalContextMenuOpen"
+              @close="closeTerminalContextMenu"
+              @copy="copyTerminalSelectionFromMenu"
+              @paste="pasteClipboardToTerminal"
+              @copy-all="copyAllTerminalText"
+            />
+          </div>
+          <TerminalResourceStatusBar
+            v-model:disk-details-open="diskDetailsOpen"
+            :disks="disks"
+            :disks-loading="disksLoading"
+            :disks-failed="disksFailed"
+            :disks-stale="disksStale"
+            :metrics="metrics"
+            :loading="metricsLoading"
+            :failed="metricsFailed"
+            :stale="metricsStale"
+            :connection-state="connectionState"
+            :connection-label="statusTone"
           />
         </div>
-        <TerminalResourceStatusBar
-          v-model:disk-details-open="diskDetailsOpen"
-          :disks="disks"
-          :disks-loading="disksLoading"
-          :disks-failed="disksFailed"
-          :disks-stale="disksStale"
-          :metrics="metrics"
-          :loading="metricsLoading"
-          :failed="metricsFailed"
-          :stale="metricsStale"
-          :connection-state="connectionState"
-          :connection-label="statusTone"
-        />
-      </div>
 
-      <div
-        v-if="showMobileAccessoryBar"
-        :ref="setMobileAccessoryBarRef"
-        class="shrink-0 rounded-2xl border border-border/70 bg-muted/15 p-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] sm:p-2.5 sm:pb-2.5"
-      >
-        <TerminalMobileToolbar
-          :armed-modifier="armedModifier"
-          :armed-modifier-label="armedModifierLabel"
-          :disabled="toolbarDisabled"
-          :font-size="terminalFontSize"
-          :keep-focused="keepTerminalFocused"
-          :modifier-labels="toolbarModifierLabels"
-          :navigation-shortcuts="toolbarNavigationShortcuts"
-          :nudge-font-size="nudgeTerminalFontSize"
-          :primary-shortcuts="toolbarPrimaryShortcuts"
-          :reset-font-size="resetTerminalFontSize"
-          :send-shortcut="sendToolbarShortcut"
-          :show="showMobileToolbar"
-          :toggle-modifier="toggleArmedModifier"
-        />
-      </div>
-
-      <div
-        :ref="setTerminalStatusRef"
-        class="flex shrink-0 flex-col gap-2 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between"
-      >
-        <span class="truncate">{{ terminalWindowSubtitle }}</span>
-        <span
-          v-if="connectionState === 'connecting'"
-          class="inline-flex items-center gap-1.5"
+        <div
+          v-if="showMobileAccessoryBar"
+          :ref="setMobileAccessoryBarRef"
+          class="shrink-0 rounded-2xl border border-border/70 bg-muted/15 p-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] sm:p-2.5 sm:pb-2.5"
         >
-          <LoaderCircle class="h-3.5 w-3.5 animate-spin" />
-          <span>{{ statusTone }}</span>
-        </span>
+          <TerminalMobileToolbar
+            :armed-modifier="armedModifier"
+            :armed-modifier-label="armedModifierLabel"
+            :disabled="toolbarDisabled"
+            :font-size="terminalFontSize"
+            :keep-focused="keepTerminalFocused"
+            :modifier-labels="toolbarModifierLabels"
+            :navigation-shortcuts="toolbarNavigationShortcuts"
+            :nudge-font-size="nudgeTerminalFontSize"
+            :primary-shortcuts="toolbarPrimaryShortcuts"
+            :reset-font-size="resetTerminalFontSize"
+            :send-shortcut="sendToolbarShortcut"
+            :show="showMobileToolbar"
+            :toggle-modifier="toggleArmedModifier"
+          />
+        </div>
+
+        <div
+          :ref="setTerminalStatusRef"
+          class="flex shrink-0 flex-col gap-2 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between"
+        >
+          <span class="truncate">{{ terminalWindowSubtitle }}</span>
+          <span
+            v-if="connectionState === 'connecting'"
+            class="inline-flex items-center gap-1.5"
+          >
+            <LoaderCircle class="h-3.5 w-3.5 animate-spin" />
+            <span>{{ statusTone }}</span>
+          </span>
+        </div>
       </div>
+      <aside
+        v-if="filesOpen && wideFilesPanel"
+        class="@container/files min-h-0 w-[min(46%,30rem)] shrink-0 overflow-hidden rounded-xl border border-border/70"
+      >
+        <TerminalFilesPanel
+          :controller="files"
+          :target="selectedTargetName ?? ''"
+          :identity="selectedTargetEndpoint"
+          @close="closeFiles"
+        />
+      </aside>
     </div>
+
+    <Sheet
+      :open="filesOpen && !wideFilesPanel"
+      @update:open="!$event && closeFiles()"
+    >
+      <SheetContent
+        side="right"
+        class="@container/files w-[min(100vw,30rem)] max-w-none gap-0 p-0 sm:max-w-none"
+      >
+        <SheetHeader class="sr-only">
+          <SheetTitle>{{ t("admin.webTerminal.files.title") }}</SheetTitle>
+          <SheetDescription
+            >{{ selectedTargetName }} ·
+            {{ selectedTargetEndpoint }}</SheetDescription
+          >
+        </SheetHeader>
+        <TerminalFilesPanel
+          :controller="files"
+          :target="selectedTargetName ?? ''"
+          :identity="selectedTargetEndpoint"
+          drawer
+        />
+      </SheetContent>
+    </Sheet>
   </div>
 </template>

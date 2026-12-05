@@ -2306,6 +2306,51 @@ pub(crate) fn build_openapi_document() -> Value {
     insert_typed_enveloped_operation(
         &mut paths,
         &typed_terminal_runtime,
+        "/api/admin/terminal/attachments/{id}/files",
+        "get",
+        "TerminalFileListing",
+        None,
+        None,
+    );
+    insert_typed_enveloped_operation(
+        &mut paths,
+        &typed_terminal_runtime,
+        "/api/admin/terminal/attachments/{id}/files/commands",
+        "post",
+        "TerminalFileCommandResult",
+        None,
+        Some("TerminalFileCommand"),
+    );
+    let upload_path = "/api/admin/terminal/attachments/{id}/files/upload";
+    insert_typed_empty_enveloped_operation(
+        &mut paths,
+        &typed_terminal_runtime,
+        upload_path,
+        "post",
+        None,
+        None,
+    );
+    if let Some(upload) = paths
+        .get_mut(upload_path)
+        .and_then(|path| path.get_mut("post"))
+    {
+        upload["requestBody"] = json!({
+            "required": true,
+            "content": {
+                "application/octet-stream": { "schema": { "type": "string", "format": "binary" } }
+            }
+        });
+    }
+    insert_typed_binary_operation(
+        &mut paths,
+        &typed_terminal_runtime,
+        "/api/admin/terminal/attachments/{id}/files/download",
+        "get",
+        "application/octet-stream",
+    );
+    insert_typed_enveloped_operation(
+        &mut paths,
+        &typed_terminal_runtime,
         "/api/admin/terminal/attachments/{id}/events",
         "get",
         "EventsResult",
@@ -2416,6 +2461,13 @@ pub(crate) fn build_openapi_document() -> Value {
         ("get", "/api/admin/terminal/attachments/{id}/events"),
         ("get", "/api/admin/terminal/attachments/{id}/metrics"),
         ("get", "/api/admin/terminal/attachments/{id}/disks"),
+        ("get", "/api/admin/terminal/attachments/{id}/files"),
+        (
+            "post",
+            "/api/admin/terminal/attachments/{id}/files/commands",
+        ),
+        ("post", "/api/admin/terminal/attachments/{id}/files/upload"),
+        ("get", "/api/admin/terminal/attachments/{id}/files/download"),
         ("post", "/api/admin/terminal/attachments/{id}/input"),
         ("post", "/api/admin/terminal/attachments/{id}/resize"),
         ("post", "/api/admin/terminal/attachments/{id}/control"),

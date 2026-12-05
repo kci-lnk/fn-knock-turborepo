@@ -84,6 +84,7 @@ struct ForceConfirmationGrant {
 struct RuntimeSession {
     metrics: Mutex<Option<Arc<super::metrics::MetricsService>>>,
     disks: Mutex<Option<Arc<super::metrics::DisksService>>>,
+    file_operations: Arc<Semaphore>,
     state: Mutex<SessionState>,
     api_operation: Mutex<()>,
     output_notify: Notify,
@@ -101,6 +102,8 @@ struct SessionState {
     attachments: HashMap<String, AttachmentState>,
     controller_id: Option<String>,
     controller_generation: u64,
+    file_source: Option<super::files::FileSource>,
+    file_cancel: CancellationToken,
 }
 
 struct AttachmentState {
@@ -433,6 +436,7 @@ impl TerminalRuntime {
         let runtime_session = Arc::new(RuntimeSession {
             metrics: Mutex::new(None),
             disks: Mutex::new(None),
+            file_operations: Arc::new(Semaphore::new(3)),
             state: Mutex::new(SessionState {
                 created: Instant::now(),
                 had_owner: false,
@@ -447,6 +451,8 @@ impl TerminalRuntime {
                 attachments: HashMap::new(),
                 controller_id: None,
                 controller_generation: 1,
+                file_source: None,
+                file_cancel: CancellationToken::new(),
             }),
             api_operation: Mutex::new(()),
             output_notify: Notify::new(),
@@ -699,6 +705,7 @@ impl TerminalRuntime {
                 return;
             }
             drop(_target_guard);
+            runtime.state.lock().await.file_source = shell.file_source();
             set_phase(&runtime, SessionPhase::Running, None, None).await;
             // Session creation was already audited when the runtime-owned
             // initializer was registered. Start draining SSH output
@@ -718,6 +725,7 @@ impl TerminalRuntime {
     ) -> TerminalResult<TerminalSession> {
         {
             let mut state = pending.runtime.state.lock().await;
+            state.file_source = shell.file_source();
             if state.session.phase != SessionPhase::Running {
                 state.set_phase(SessionPhase::Running, None, None);
             }
@@ -939,6 +947,7 @@ impl TerminalRuntime {
         }
         if state.controller_id.as_deref() == Some(attachment_id) {
             state.controller_id = None;
+            state.cancel_file_operations();
         }
         state.reclaim_acknowledged_output();
         Ok(())
@@ -970,6 +979,7 @@ impl TerminalRuntime {
         if !state.attachments.contains_key(attachment_id) {
             return Err(attachment_expired());
         }
+        state.cancel_file_operations();
         state.controller_generation = state.controller_generation.saturating_add(1).max(1);
         let generation = state.controller_generation;
         let mut expires_at = None;
@@ -1254,6 +1264,37 @@ impl TerminalRuntime {
         })
     }
 
+    pub(super) async fn attachment_files(
+        &self,
+        attachment_id: &str,
+        generation: u64,
+    ) -> TerminalResult<super::files::FileAccess> {
+        let session = self.session_for_attachment(attachment_id).await?;
+        let mut state = session.state.lock().await;
+        state.validate_controller(attachment_id, generation)?;
+        let source = state.file_source.clone().ok_or_else(|| {
+            TerminalError::new(
+                TerminalErrorCode::FileServiceUnavailable,
+                "file service is unavailable for this terminal session",
+            )
+        })?;
+        let permit = session
+            .file_operations
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| {
+                TerminalError::new(
+                    TerminalErrorCode::ResourceBusy,
+                    "too many terminal file operations",
+                )
+            })?;
+        Ok(super::files::FileAccess::new(
+            source,
+            state.file_cancel.child_token(),
+            permit,
+        ))
+    }
+
     pub async fn attachment_metrics(
         &self,
         attachment_id: &str,
@@ -1379,6 +1420,11 @@ async fn finish_session_task(mut task: AbortOnDropHandle<()>, grace: Duration) {
 }
 
 impl SessionState {
+    fn cancel_file_operations(&mut self) {
+        self.file_cancel.cancel();
+        self.file_cancel = CancellationToken::new();
+    }
+
     fn should_compact_terminal(&self) -> bool {
         !self.session.phase.is_active()
             && self.attachments.is_empty()
@@ -1400,6 +1446,7 @@ impl SessionState {
             .is_some_and(|id| !self.attachments.contains_key(id))
         {
             self.controller_id = None;
+            self.cancel_file_operations();
         }
         self.reclaim_acknowledged_output();
     }
@@ -1474,8 +1521,10 @@ impl SessionState {
                 | SessionPhase::Lost
                 | SessionPhase::Failed
         ) {
+            self.file_source = None;
             self.controller_generation = self.controller_generation.saturating_add(1).max(1);
             self.controller_id = None;
+            self.cancel_file_operations();
             for attachment in self.attachments.values_mut() {
                 attachment.role = AttachmentRole::Viewer;
                 attachment.generation = self.controller_generation;

@@ -28,7 +28,8 @@ ENV TZ=Asia/Shanghai \
 
 WORKDIR /opt/fn-knock
 
-RUN apk add --no-cache bash ca-certificates curl openssl tzdata unzip \
+RUN apk upgrade --no-cache \
+  && apk add --no-cache bash ca-certificates curl openssl tzdata unzip \
   && ln -snf "/usr/share/zoneinfo/${TZ}" /etc/localtime \
   && echo "${TZ}" > /etc/timezone
 COPY apps/fn-knock/app/ui/www/ /opt/fn-knock/ui/www/

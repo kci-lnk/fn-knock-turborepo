@@ -431,10 +431,10 @@ export const buildReleasePlan = async ({
     manifest.version !== version ||
     manifest.tag !== `v${version}` ||
     !Array.isArray(manifest.artifacts) ||
-    manifest.artifacts.length !== 24
+    ![24, 26].includes(manifest.artifacts.length)
   ) {
     fail(
-      "release-manifest.json does not describe the expected 24-file release",
+      "release-manifest.json does not describe an expected 24- or 26-file release",
     );
   }
 
@@ -450,6 +450,12 @@ export const buildReleasePlan = async ({
   );
   const versionObjects = [];
   const artifactNames = new Set();
+  const liteAssets = new Map(
+    ["amd64", "arm64"].map((arch) => [
+      `fn-knock-lite-${version}-fnos-${arch}.fpk`,
+      arch,
+    ]),
+  );
   let windowsArtifact = null;
   let windowsEntry = null;
 
@@ -464,6 +470,18 @@ export const buildReleasePlan = async ({
     if (info.size !== artifact.size) fail(`size mismatch for ${artifact.name}`);
     if ((await sha256File(path)) !== artifact.sha256) {
       fail(`SHA-256 mismatch for ${artifact.name}`);
+    }
+
+    if (liteAssets.has(artifact.name)) {
+      const arch = liteAssets.get(artifact.name);
+      if (
+        value.variant !== "lite" ||
+        artifact.platform !== "fnos" ||
+        artifact.architecture !== arch
+      ) {
+        fail(`invalid Lite FPK identity: ${artifact.name}`);
+      }
+      continue;
     }
 
     const identity = packageIdentity(artifact);
@@ -499,6 +517,13 @@ export const buildReleasePlan = async ({
       windowsArtifact = artifact;
       windowsEntry = entry;
     }
+  }
+
+  const liteCount = [...liteAssets.keys()].filter((name) =>
+    artifactNames.has(name),
+  ).length;
+  if (manifest.artifacts.length !== 24 + liteCount || liteCount === 1) {
+    fail("expected both GitHub-only Lite FPKs in a 26-file release");
   }
 
   assertKeys(packages.fpk, ["amd64", "arm64"], "FPK");

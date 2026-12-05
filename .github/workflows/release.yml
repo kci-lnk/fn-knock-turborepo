@@ -45,6 +45,23 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Validate signing source
+        shell: bash
+        run: |
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          case "${GITHUB_EVENT_NAME}:${GITHUB_REF}" in
+            push:refs/tags/v*)
+              git merge-base --is-ancestor HEAD refs/remotes/origin/main
+              ;;
+            workflow_dispatch:refs/heads/main)
+              git merge-base --is-ancestor HEAD refs/remotes/origin/main
+              ;;
+            *)
+              echo "FPK signing requires a release tag on main or a manual run from main" >&2
+              exit 1
+              ;;
+          esac
+
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
         with:
@@ -286,6 +303,20 @@ jobs:
           tar -czf release-build-common.tar.gz \
             dist/fn-knock-artifacts/runtime \
             dist/fn-knock-go-release
+
+      - name: Build and stage Lite frontends
+        shell: bash
+        run: |
+          bash ./scripts/stage-lite-fpk-runtime.sh
+          tar -czf release-build-lite.tar.gz dist/fn-knock-artifacts/runtime-lite
+
+      - name: Upload Lite runtime inputs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-fpk-lite-runtime
+          path: release-build-lite.tar.gz
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload common build
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -651,21 +682,8 @@ jobs:
             tar -xzf "${archive}"
           done
 
-      - name: Install verified fnpack
-        shell: bash
-        run: |
-          curl --fail --location --silent --show-error \
-            https://static2.fnnas.com/fnpack/fnpack-1.2.3-linux-amd64 \
-            --output "${RUNNER_TEMP}/fnpack"
-          printf '%s  %s\n' \
-            54b97fa7b70968c4d05c79840f5daeff508957d0bb2062fdb0376d00d9615c93 \
-            "${RUNNER_TEMP}/fnpack" | sha256sum --check
-          chmod 755 "${RUNNER_TEMP}/fnpack"
-
-      - name: Assemble Linux, multi-architecture NAS, and OpenWrt release assets
-        env:
-          FN_KNOCK_FNPACK_BIN: ${{ runner.temp }}/fnpack
-        run: bash ./scripts/fn-knock-assemble-release.sh
+      - name: Assemble Linux, Synology, and OpenWrt release assets
+        run: bash ./scripts/fn-knock-assemble-release.sh --without-fpk
 
       - name: Archive assembled release assets
         shell: bash
@@ -676,6 +694,88 @@ jobs:
         with:
           name: release-linux-assets
           path: release-linux-assets.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  sign-fpk:
+    needs: [preflight, build-common, build-rust-gnu]
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    environment: fpk-release-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout trusted release source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.preflight.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Download FPK build inputs
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: release-{build-common,build-rust-gnu*,fpk-lite-runtime}
+          path: downloads
+          merge-multiple: true
+
+      - name: Restore FPK build inputs
+        shell: bash
+        run: |
+          for archive in downloads/*.tar.gz; do
+            tar -xzf "${archive}"
+          done
+          test -d dist/fn-knock-artifacts/runtime-lite
+          test -d dist/fn-knock-artifacts/fpk-rust-backends
+
+      - name: Install verified fnpack
+        shell: bash
+        run: |
+          curl --fail --location --silent --show-error \
+            https://static2.fnnas.com/fnpack/fnpack-1.3.4-linux-amd64 \
+            --output "${RUNNER_TEMP}/fnpack"
+          printf '%s  %s\n' \
+            f1c8579c161b4dea79cbe193343a32a52b238a77312c73ade7672880408a0269 \
+            "${RUNNER_TEMP}/fnpack" | sha256sum --check
+          chmod 755 "${RUNNER_TEMP}/fnpack"
+
+      - name: Sign and verify standard and Lite FPKs
+        env:
+          FN_KNOCK_FNPACK_BIN: ${{ runner.temp }}/fnpack
+          FPK_DEVELOPER_KEY: ${{ secrets.FPK_DEVELOPER_KEY }}
+          FPK_DEVELOPER_CERT: ${{ secrets.FPK_DEVELOPER_CERT }}
+          FPK_SIGNER_SHA256: ${{ vars.FPK_SIGNER_SHA256 }}
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          credentials="$(mktemp -d "${RUNNER_TEMP}/fpk-signing.XXXXXXXX")"
+          trap 'rm -rf "${credentials}"' EXIT
+          export FN_KNOCK_FPK_KEY="${credentials}/developer.key"
+          export FN_KNOCK_FPK_CERT="${credentials}/developer.crt"
+          printf '%s\n' "${FPK_DEVELOPER_KEY:?Missing FPK_DEVELOPER_KEY}" > "${FN_KNOCK_FPK_KEY}"
+          printf '%s\n' "${FPK_DEVELOPER_CERT:?Missing FPK_DEVELOPER_CERT}" > "${FN_KNOCK_FPK_CERT}"
+          unset FPK_DEVELOPER_KEY FPK_DEVELOPER_CERT
+          actual="$(openssl x509 -in "${FN_KNOCK_FPK_CERT}" -outform DER | openssl dgst -sha256 -r)"
+          test "${actual%% *}" = "${FPK_SIGNER_SHA256:?Missing FPK signer fingerprint}"
+          bash ./scripts/fn-knock-package-fpk.sh
+          FN_KNOCK_APP_NAME=fn-knock-lite \
+            FN_KNOCK_FPK_SOURCE_DIR="${GITHUB_WORKSPACE}/apps/fn-knock-lite" \
+            FN_KNOCK_PREPARED_RUNTIME_DIR="${GITHUB_WORKSPACE}/dist/fn-knock-artifacts/runtime-lite" \
+            bash ./scripts/fn-knock-package-fpk.sh
+
+      - name: Archive signed FPKs
+        shell: bash
+        run: |
+          cd dist/fn-knock-artifacts/fpk
+          tar -czf "${GITHUB_WORKSPACE}/release-fpk-assets.tar.gz" ./*.fpk
+
+      - name: Upload signed FPKs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-fpk-assets
+          path: release-fpk-assets.tar.gz
           if-no-files-found: error
           retention-days: 14
 
@@ -840,6 +940,7 @@ jobs:
         preflight,
         quality,
         assemble,
+        sign-fpk,
         windows-unsigned,
         macos,
         netbsd,
@@ -850,6 +951,7 @@ jobs:
       needs.preflight.result == 'success' &&
       needs.quality.result == 'success' &&
       needs.assemble.result == 'success' &&
+      needs.sign-fpk.result == 'success' &&
       needs.windows-unsigned.result == 'success' &&
       needs.macos.result == 'success' &&
       needs.netbsd.result == 'success' &&
@@ -896,6 +998,7 @@ jobs:
           FN_KNOCK_DOCKER_IMAGE: ${{ env.FN_KNOCK_DOCKER_IMAGE_REPO }}
           FN_KNOCK_DOCKER_DIGEST: ${{ needs.docker-manifest.outputs.digest }}
           FN_KNOCK_REQUIRE_DOCKER: ${{ github.event_name == 'push' && '1' || '0' }}
+          FPK_SIGNER_SHA256: ${{ vars.FPK_SIGNER_SHA256 }}
         shell: bash
         run: |
           mkdir -p dist/release-assets
@@ -905,6 +1008,14 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/fn-knock-windows-release"
           tar -xzf downloads/windows-release.tar.gz \
             -C "${RUNNER_TEMP}/fn-knock-windows-release"
+          for app in fn-knock fn-knock-lite; do
+            for arch in amd64 arm64; do
+              case "${arch}" in amd64) platform=x86 ;; arm64) platform=arm ;; esac
+              python3 ./scripts/verify-fpk.py --fingerprint "${FPK_SIGNER_SHA256:?Missing FPK signer fingerprint}" \
+                --app "${app}" --version "${FN_KNOCK_VERSION}" --platform "${platform}" \
+                "dist/release-assets/${app}-${FN_KNOCK_VERSION}-fnos-${arch}.fpk"
+            done
+          done
           node ./scripts/fn-knock-release-finalize.mjs dist/release-assets
           jq -r '.artifacts[].name, .metadata_files[]' \
             dist/release-assets/release-manifest.json | sort > /tmp/manifest-assets

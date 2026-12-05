@@ -3,13 +3,14 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "${ROOT_DIR}/scripts/version.sh"
+source "${ROOT_DIR}/scripts/fpk-signing.sh"
 
 ARTIFACTS_DIR="${FN_KNOCK_ARTIFACTS_DIR:-${ROOT_DIR}/dist/fn-knock-artifacts}"
 RUNTIME_DIR="${FN_KNOCK_PREPARED_RUNTIME_DIR:-${ARTIFACTS_DIR}/runtime}"
 RUST_DIR="${FN_KNOCK_PREPARED_FPK_RUST_BACKEND_DIR:-${ARTIFACTS_DIR}/fpk-rust-backends}"
 SOURCE_DIR="${FN_KNOCK_FPK_SOURCE_DIR:-${ROOT_DIR}/apps/fn-knock}"
 OUTPUT_DIR="${FN_KNOCK_FPK_OUTPUT_DIR:-${ARTIFACTS_DIR}/fpk}"
-FNPACK_BIN="${FN_KNOCK_FNPACK_BIN:-fnpack}"
+APP_NAME="${FN_KNOCK_APP_NAME:-fn-knock}"
 VERSION="$(fn_knock_app_version "${ROOT_DIR}")"
 WORK_DIR=""
 
@@ -66,20 +67,9 @@ rewrite_manifest() {
 validate_fpk() {
   local fpk="$1"
   local arch="$2"
-  local platform="$3"
-  local inspect_dir="$4"
+  local inspect_dir="$3"
   local listing
-  local manifest
   local gateway
-
-  [ -s "${fpk}" ] || fail "fnpack did not produce ${fpk}"
-  manifest="$(tar -xOzf "${fpk}" manifest)" || fail "cannot read FPK manifest: ${fpk}"
-  printf '%s\n' "${manifest}" | grep -Eq '^appname[[:space:]]*=[[:space:]]*fn-knock[[:space:]]*$' || \
-    fail "unexpected FPK appname"
-  printf '%s\n' "${manifest}" | grep -Eq "^version[[:space:]]*=[[:space:]]*${VERSION//./\\.}[[:space:]]*$" || \
-    fail "unexpected FPK version"
-  printf '%s\n' "${manifest}" | grep -Eq "^platform[[:space:]]*=[[:space:]]*${platform}[[:space:]]*$" || \
-    fail "unexpected FPK platform"
 
   mkdir -p "${inspect_dir}"
   tar -xOzf "${fpk}" app.tgz > "${inspect_dir}/app.tgz"
@@ -109,8 +99,7 @@ build_arch() {
   local platform="$2"
   local stage="${WORK_DIR}/stage-${arch}"
   local inspect="${WORK_DIR}/inspect-${arch}"
-  local built
-  local output="${OUTPUT_DIR}/fn-knock-${VERSION}-fnos-${arch}.fpk"
+  local output="${OUTPUT_DIR}/${APP_NAME}-${VERSION}-fnos-${arch}.fpk"
 
   mkdir -p "${stage}"
   rsync -a \
@@ -152,27 +141,21 @@ build_arch() {
   validate_elf_arch "${stage}/app/server/server-admin-rs" "${arch}"
   rewrite_manifest "${stage}/manifest" "${platform}"
 
-  (
-    cd "${stage}"
-    "${FNPACK_BIN}" build -d .
-  )
-  built="${stage}/fn-knock.fpk"
-  [ -f "${built}" ] || built="$(find "${stage}" -maxdepth 1 -type f -name '*.fpk' | head -n1)"
-  [ -n "${built}" ] || fail "unable to locate fnpack output for ${arch}"
-  mv "${built}" "${output}"
-  validate_fpk "${output}" "${arch}" "${platform}" "${inspect}"
+  build_signed_fpk "${stage}" "${APP_NAME}" "${platform}" "${VERSION}"
+  validate_fpk "${stage}/${APP_NAME}.fpk" "${arch}" "${inspect}"
+  mv "${stage}/${APP_NAME}.fpk" "${output}"
   log "built ${output}"
 }
 
 command -v file >/dev/null 2>&1 || fail "missing required command: file"
 command -v rsync >/dev/null 2>&1 || fail "missing required command: rsync"
 command -v tar >/dev/null 2>&1 || fail "missing required command: tar"
-command -v "${FNPACK_BIN}" >/dev/null 2>&1 || fail "missing fnpack binary: ${FNPACK_BIN}"
+check_fpk_signing
 [ -d "${RUNTIME_DIR}/ui/www" ] || fail "missing prepared admin UI: ${RUNTIME_DIR}"
 [ -d "${RUNTIME_DIR}/server-auth-view/dist" ] || fail "missing prepared auth UI: ${RUNTIME_DIR}"
 
 mkdir -p "${OUTPUT_DIR}"
-rm -f "${OUTPUT_DIR}"/fn-knock-*-fnos-*.fpk
+rm -f "${OUTPUT_DIR}/${APP_NAME}-${VERSION}-fnos-"{amd64,arm64}.fpk
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fn-knock-fpk.XXXXXX")"
 trap cleanup EXIT
 

@@ -93,8 +93,19 @@ done
   fail "quality must start after preflight"
 [ "$(job_needs macos)" = "[preflight, build-common]" ] ||
   fail "macOS packages must use the frozen source and shared runtime"
-[ "$(job_needs publish)" = "[preflight, quality, assemble, windows-unsigned, macos, netbsd, docker-manifest]" ] ||
+[ "$(job_needs publish)" = "[preflight, quality, assemble, sign-fpk, windows-unsigned, macos, netbsd, docker-manifest]" ] ||
   fail "publish must wait for quality and every release artifact"
+[ "$(job_needs sign-fpk)" = "[preflight, build-common, build-rust-gnu]" ] ||
+  fail "FPK signing must use only frozen-source build inputs"
+sign_block="$(sed -n '/^  sign-fpk:/,/^  docker-arch:/p' "${WORKFLOW}")"
+printf '%s\n' "${sign_block}" | grep -Fq 'environment: fpk-release-signing' ||
+  fail "the private key must belong to the protected signing environment"
+[ "$(grep -Fc 'secrets.FPK_DEVELOPER_KEY' "${WORKFLOW}")" = "1" ] ||
+  fail "the developer private key must be scoped to a single signing step"
+verify_line="$(line_of 'python3 ./scripts/verify-fpk.py --fingerprint')"
+finalize_line="$(line_of 'node ./scripts/fn-knock-release-finalize.mjs')"
+[ "${verify_line}" -lt "${finalize_line}" ] ||
+  fail "publish must verify signatures before finalizing release metadata"
 [ "$(job_needs netbsd)" = "preflight" ] ||
   fail "NetBSD must build the frozen release source"
 grep -Fq 'uses: ./.github/workflows/netbsd.yml' "${WORKFLOW}" ||

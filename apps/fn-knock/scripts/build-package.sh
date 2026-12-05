@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 source "${ROOT_DIR}/scripts/version.sh"
+source "${ROOT_DIR}/scripts/fpk-signing.sh"
 APP_PACKAGE_DIR="${FN_KNOCK_FPK_PACKAGE_DIR:-${ROOT_DIR}/apps/fn-knock}"
 REMOTE_HOST="${FN_KNOCK_REMOTE_HOST:-root@192.168.31.98}"
 REMOTE_DIR="${FN_KNOCK_REMOTE_DIR:-/tmp/fn-knock-fpk}"
@@ -350,19 +351,22 @@ verify_linux_rust_backend() {
   esac
 }
 
-copy_remote_fpk() {
+copy_remote_fpk() (
   cd "${ROOT_DIR}"
+  local work_dir arch local_fpk remote_fpk platform
+  work_dir="$(mktemp -d)"
+  trap 'rm -rf "${work_dir}"' EXIT
   mkdir -p "$(dirname "${LOCAL_FPK_AMD64_PATH}")"
-  if fpk_arch_enabled "amd64"; then
-    echo "[fn-knock] Pulling remote FPK: ${REMOTE_HOST}:${REMOTE_FPK_AMD64_PATH} -> ${LOCAL_FPK_AMD64_PATH}"
-    scp "${REMOTE_HOST}:${REMOTE_FPK_AMD64_PATH}" "${LOCAL_FPK_AMD64_PATH}"
-  fi
-  if fpk_arch_enabled "arm64"; then
-    echo "[fn-knock] Pulling remote FPK: ${REMOTE_HOST}:${REMOTE_FPK_ARM64_PATH} -> ${LOCAL_FPK_ARM64_PATH}"
-    scp "${REMOTE_HOST}:${REMOTE_FPK_ARM64_PATH}" "${LOCAL_FPK_ARM64_PATH}"
-  fi
-  echo "[fn-knock] FPK copied for architectures: ${FPK_ARCHES[*]}"
-}
+  for arch in "${FPK_ARCHES[@]}"; do
+    case "${arch}" in
+      amd64) local_fpk="${LOCAL_FPK_AMD64_PATH}"; remote_fpk="${REMOTE_FPK_AMD64_PATH}"; platform=x86 ;;
+      arm64) local_fpk="${LOCAL_FPK_ARM64_PATH}"; remote_fpk="${REMOTE_FPK_ARM64_PATH}"; platform=arm ;;
+    esac
+    scp "${REMOTE_HOST}:${remote_fpk}" "${work_dir}/${arch}.fpk"
+    verify_signed_fpk --app "${APP_NAME}" --platform "${platform}" "${work_dir}/${arch}.fpk"
+    mv -f "${work_dir}/${arch}.fpk" "${local_fpk}"
+  done
+)
 
 usage() {
   cat <<'EOF'

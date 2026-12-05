@@ -50,7 +50,8 @@ function classify(name) {
   if (name.endsWith(".fpk"))
     return {
       platform: "fnos",
-      architecture: name.includes("arm64") ? "arm64" : "amd64",
+      architecture: name.endsWith("-arm64.fpk") ? "arm64" : "amd64",
+      variant: name.startsWith("fn-knock-lite-") ? "lite" : "standard",
     };
   const synologyMatch = name.match(/^fn-knock-synology-(x86_64|armv8|armv7)-/);
   if (synologyMatch)
@@ -129,14 +130,16 @@ async function main() {
   );
   const excludedFiles = inventory.filter(isPerArtifactMetadata);
   const files = inventory.filter((name) => !isPerArtifactMetadata(name));
-  if (files.length !== 24) {
+  if (files.length !== 26) {
     fail(
-      `public release inventory must contain exactly 24 deliverables before metadata; found ${files.length}`,
+      `public release inventory must contain exactly 26 deliverables before metadata; found ${files.length}`,
     );
   }
   requireNames(files, [
     `fn-knock-${version}-fnos-amd64.fpk`,
     `fn-knock-${version}-fnos-arm64.fpk`,
+    `fn-knock-lite-${version}-fnos-amd64.fpk`,
+    `fn-knock-lite-${version}-fnos-arm64.fpk`,
     `fn-knock-linux-${version}-amd64.tar.gz`,
     `fn-knock-linux-${version}-arm64.tar.gz`,
     `fn-knock-linux-${version}-arm.tar.gz`,

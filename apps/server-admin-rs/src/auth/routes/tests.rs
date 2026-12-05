@@ -784,6 +784,8 @@ fn auth_mobility_resolvable_access_requires_live_owner_session_like_node() {
         post_login_ip_grant_mode: None,
         post_login_ip_grant_record_id: None,
         stream_access_expires_at: None,
+        sliding_expiration: None,
+        browser_cookie_refreshed_at_ms: None,
         comment: None,
         ip: "203.0.113.10".to_string(),
         user_agent: "ua".to_string(),
@@ -950,6 +952,7 @@ async fn matched_rule_takes_precedence_over_automatic_ip_grant() {
         None,
         None,
         None,
+        BrowserSessionActivity::AuthorizedHttp,
     )
     .await
     .expect("resolve matched rule");
@@ -1079,6 +1082,57 @@ async fn verify_rejects_and_destroys_expired_presented_session() {
             .expect("read expired session after verify")
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn sliding_verify_refreshes_long_browser_cookie_when_session_deadline_is_unchanged() {
+    let (_directory, state) = auth_route_test_state("long-sliding-cookie").await;
+    let session_id = "long-sliding-session";
+    let day = 24 * 3600;
+    let expiry = time_utils::iso_after_seconds(370 * day);
+    let mut session = auth_route_test_session("203.0.113.10", &expiry);
+    session.login_time = time_utils::iso_after_seconds(-90 * day);
+    session.sliding_expiration = Some(crate::auth::session_expiration::SlidingSessionExpiration {
+        idle_seconds: 460 * day,
+        absolute_expires_at: expiry.clone(),
+        stream_follows_session: false,
+    });
+    state
+        .storage
+        .store
+        .add_session(session_id, &session, 370 * day)
+        .await
+        .unwrap();
+    let mut headers = forwarded_headers("auth.example.com:7999");
+    headers.insert(
+        header::COOKIE,
+        HeaderValue::from_static("x-go-reauth-proxy-session-id=long-sliding-session"),
+    );
+    headers.insert("x-forwarded-for", HeaderValue::from_static("203.0.113.10"));
+
+    let response = verify(
+        State(state.clone()),
+        headers.clone(),
+        Uri::from_static("/api/auth/verify"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response_set_cookies(&response).iter().any(|value| {
+        value.starts_with("x-go-reauth-proxy-session-id=long-sliding-session;")
+            && value.contains("Max-Age=31536000")
+    }));
+    let current = state
+        .storage
+        .store
+        .get_session(session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.expires_at.as_deref(), Some(expiry.as_str()));
+
+    let response = verify(State(state), headers, Uri::from_static("/api/auth/verify")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response_set_cookies(&response).is_empty());
 }
 
 #[tokio::test]
@@ -1461,6 +1515,7 @@ fn totp_verification_does_not_trim_token_like_node_otplib() {
 fn verify_denied_status_matches_node_scope_boundary() {
     let scoped = AuthAccess {
         authenticated: false,
+        sliding_session: false,
         message: "Access denied by credential scope".to_string(),
         grant_type: None,
         deny_reason: Some(REAUTH_SCOPE_DENIED.to_string()),
@@ -1471,6 +1526,7 @@ fn verify_denied_status_matches_node_scope_boundary() {
 
     let ordinary = AuthAccess {
         authenticated: false,
+        sliding_session: false,
         message: "Unauthorized".to_string(),
         grant_type: None,
         deny_reason: None,
@@ -1497,6 +1553,8 @@ fn logout_custom_post_login_grant_revoke_predicate_matches_node() {
         post_login_ip_grant_mode: Some("custom".to_string()),
         post_login_ip_grant_record_id: None,
         stream_access_expires_at: None,
+        sliding_expiration: None,
+        browser_cookie_refreshed_at_ms: None,
         comment: None,
         ip: "203.0.113.10".to_string(),
         user_agent: "ua".to_string(),
@@ -2269,6 +2327,8 @@ fn auth_route_test_session(ip: &str, expires_at: &str) -> LoginSession {
         post_login_ip_grant_mode: None,
         post_login_ip_grant_record_id: None,
         stream_access_expires_at: None,
+        sliding_expiration: None,
+        browser_cookie_refreshed_at_ms: None,
         comment: None,
         ip: ip.to_string(),
         user_agent: "auth-route-test".to_string(),

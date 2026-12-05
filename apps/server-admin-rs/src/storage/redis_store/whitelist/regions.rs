@@ -445,14 +445,29 @@ impl Store {
         expected: &WhitelistRecord,
         mutation: TypedWhitelistMutation,
         pipe: redis::Pipeline,
+        session_id: Option<&str>,
     ) -> crate::storage::StorageResult<bool> {
         let expected_json = serde_json::to_string(expected)?;
         let expected_id = expected.id.clone();
+        let grant_owner = session_id.map(|id| {
+            (
+                id.to_owned(),
+                crate::auth_session_keys::session_key(id),
+                auth_mobility_whitelist_owner_key(&expected.id),
+            )
+        });
         self.conn()
             .call(move |conn| {
                 let tx = conn.transaction_with_behavior(
                     tokio_rusqlite::rusqlite::TransactionBehavior::Immediate,
                 )?;
+                if let Some((id, session_key, owner_key)) = &grant_owner
+                    && (redis::string_get_tx(&tx, session_key)?.is_none()
+                        || redis::string_get_tx(&tx, owner_key)?.as_deref() != Some(id.as_str()))
+                {
+                    tx.commit()?;
+                    return Ok(false);
+                }
                 let matched = redis::hash_field_matches_in_transaction(
                     &tx,
                     WHITELIST_RECORDS,
@@ -466,6 +481,13 @@ impl Store {
                 if matched {
                     apply_typed_whitelist_mutation(&tx, mutation)?;
                     pipe.query_in_transaction::<()>(&tx)?;
+                    if let Some((_, session_key, owner_key)) = &grant_owner {
+                        tx.execute(
+                            "UPDATE kv_keys SET expires_at_ms =
+                             (SELECT expires_at_ms FROM kv_keys WHERE key = ?2) WHERE key = ?1",
+                            [owner_key, session_key],
+                        )?;
+                    }
                 }
                 tx.commit()?;
                 Ok(matched)

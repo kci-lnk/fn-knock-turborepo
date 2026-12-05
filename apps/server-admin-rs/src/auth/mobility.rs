@@ -10,6 +10,9 @@ use serde_json::{Map, Value, json};
 use tokio::time::{self, MissedTickBehavior};
 
 use crate::{
+    auth::session_expiration::{
+        SessionExpirationSettings, SessionRenewal, SlidingSessionExpiration,
+    },
     auth_mobility_keys::{
         session_mutation_lock_key as auth_mobility_session_mutation_lock_key,
         subject_hash as auth_mobility_subject_hash,
@@ -250,7 +253,7 @@ pub struct CreateLoginSessionInput {
 #[derive(Clone, Debug)]
 pub struct CreatedLoginSession {
     pub session_id: String,
-    pub ttl_seconds: i64,
+    pub cookie_max_age_seconds: i64,
     pub grant_type: String,
     pub expires_at: String,
     pub whitelist_record_id: Option<String>,
@@ -276,6 +279,7 @@ pub struct AuthMobilityRestoreResult {
 struct AuthCredentialSettings {
     session_ttl_seconds: i64,
     remember_me_ttl_seconds: i64,
+    expiration: SessionExpirationSettings,
     post_login_ip_grant_mode: String,
     post_login_ip_grant_ttl_seconds: i64,
     session_ip_mobility_enabled: bool,
@@ -401,6 +405,7 @@ impl AuthCredentialSettings {
         Self {
             session_ttl_seconds,
             remember_me_ttl_seconds,
+            expiration: SessionExpirationSettings::from_raw(raw),
             post_login_ip_grant_mode,
             post_login_ip_grant_ttl_seconds,
             session_ip_mobility_enabled: raw
@@ -659,6 +664,7 @@ mod active_ips;
 mod cleanup;
 mod events;
 mod login;
+mod renewal;
 mod restore;
 mod trusted_sync;
 
@@ -681,6 +687,7 @@ pub use cleanup::{
 };
 use events::*;
 pub use login::create_login_session;
+pub(crate) use renewal::{renew_browser_session, schedule_follow_session_grant_renewal};
 use restore::resolve_bootstrap_owner;
 pub use restore::try_restore_access;
 pub(crate) use restore::{list_active_sessions_by_ip, list_stream_access_sessions_by_ip};

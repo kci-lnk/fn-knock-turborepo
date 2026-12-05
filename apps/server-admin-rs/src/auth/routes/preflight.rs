@@ -335,6 +335,7 @@ pub(super) struct PreflightNormalAccess {
     pub(super) deny_reason: Option<String>,
     pub(super) invalid_session_cookie: bool,
     pub(super) response_headers: Vec<(String, String)>,
+    pub(super) sliding_session: Option<(String, LoginSession)>,
 }
 
 #[derive(Debug)]
@@ -468,6 +469,11 @@ pub(super) async fn resolve_preflight_normal_access(
                     .or_else(|| Some("browser_session".to_string())),
                 invalid_session_cookie,
                 response_headers: mobility.response_headers,
+                sliding_session: if restored.grant_type == Some("session_migration") {
+                    browser_session.filter(|(_, session)| session.sliding_expiration.is_some())
+                } else {
+                    None
+                },
                 ..Default::default()
             });
         }
@@ -492,6 +498,8 @@ pub(super) async fn resolve_preflight_normal_access(
                 grant_type: Some("browser_session".to_string()),
                 invalid_session_cookie,
                 response_headers: session_scope_headers,
+                sliding_session: browser_session
+                    .filter(|(_, session)| session.sliding_expiration.is_some()),
                 ..Default::default()
             });
         }
@@ -561,11 +569,23 @@ pub(super) async fn resolve_preflight_normal_access(
 }
 
 pub(crate) fn login_session_has_expired(session: &LoginSession) -> bool {
+    let now_ms = time_utils::now_ms();
+    if let Some(expiration) = session.sliding_expiration.as_ref()
+        && (time_utils::parse_iso_ms(&expiration.absolute_expires_at)
+            .is_none_or(|deadline| deadline <= now_ms)
+            || session
+                .expires_at
+                .as_deref()
+                .and_then(time_utils::parse_iso_ms)
+                .is_none())
+    {
+        return true;
+    }
     session
         .expires_at
         .as_deref()
         .and_then(time_utils::parse_iso_ms)
-        .is_some_and(|expires_at| expires_at <= time_utils::now_ms())
+        .is_some_and(|expires_at| expires_at <= now_ms)
 }
 
 pub(super) async fn resolve_presented_browser_session(

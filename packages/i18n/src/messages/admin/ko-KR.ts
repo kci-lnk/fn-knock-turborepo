@@ -2114,8 +2114,22 @@ export const koKRAdmin = {
     description:
       "로그인 세션의 유효 기간과 로그인 후 현재 IP의 접근을 자동으로 허용할지 설정합니다.",
     newSessionsOnlyTitle: "변경사항은 새 로그인 세션에만 영향을 미칩니다.",
-    newSessionsOnlyDescription:
-      "이미 발급된 쿠키, Redis 세션, 로그인 후 IP 접근 권한에는 소급 적용되지 않습니다. 새 설정은 다음 TOTP 또는 패스키 로그인부터 적용됩니다.",
+    newSessionsOnlyDescription: "저장한 변경 사항은 새 로그인에 적용됩니다. 이미 발급된 세션에는 발급 시 설정이 적용됩니다.",
+    expirationMode: "세션 만료 정책",
+    expirationModes: {
+      sliding: "활동 시 갱신",
+      slidingDescription: "보호된 요청으로 유휴 만료 시간이 연장됩니다. 최대 유효 기간은 로그인 시점부터 계산합니다.",
+      fixed: "고정 만료",
+      fixedDescription: "로그인 시점부터 설정한 기간이 지나면 세션이 만료됩니다.",
+    },
+    normalLogin: "일반 로그인",
+    rememberedLogin: "로그인 상태 유지",
+    idleTtl: "유휴 유효 기간",
+    idleTtlDescription: "이 기간 동안 갱신 대상 요청이 없으면 세션이 만료됩니다.",
+    maxTtl: "최대 유효 기간",
+    maxTtlDescription: "계속 이용 중이어도 로그인 후 이 기간이 지나면 만료됩니다.",
+    slidingDurationRange: "유효 기간은 60초에서 5년 사이로 입력하세요.",
+    slidingMaxTooShort: "최대 유효 기간은 유휴 유효 기간 이상이어야 합니다.",
     sessionTtl: "일반 로그인 유효 기간",
     sessionTtlDescription:
       "관리자가 ‘로그인 상태 유지’를 선택하지 않고 인증했을 때 세션이 유지되는 기간입니다.",
@@ -6687,6 +6701,7 @@ export const koKRAdmin = {
       loginMethod: "로그인 방법",
       loginTime: "로그인 시간",
       expiresAt: "만료 시간",
+      absoluteExpiresAt: "최종 만료 시간",
       actions: "작업",
     },
     credentialMethods: {

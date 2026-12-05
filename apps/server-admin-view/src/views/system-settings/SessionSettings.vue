@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import FloatingActionDock from "@admin-shared/components/common/FloatingActionDock.vue";
-import SessionDurationFieldRow from "./SessionDurationFieldRow.vue";
+import SessionExpirationSettings from "./session-settings/SessionExpirationSettings.vue";
 import SessionAccessPolicyPanel from "./session-settings/SessionAccessPolicyPanel.vue";
 import { useSessionSettingsController } from "./session-settings/useSessionSettingsController";
 
@@ -21,16 +21,11 @@ const a11yId = useId();
 const { t } = useI18n();
 const controller = useSessionSettingsController();
 const {
-  durationUnits,
-  form,
-  formatDuration,
   isDirty,
   isLoading,
   isSaving,
-  rememberMeTtlSeconds,
   resetForm,
   saveSettings,
-  sessionTtlSeconds,
   showLoadingSkeleton,
 } = controller;
 </script>
@@ -68,31 +63,7 @@ const {
         </Alert>
       </div>
 
-      <SessionDurationFieldRow
-        v-model="form.session"
-        :title="t('admin.sessionSettings.sessionTtl')"
-        :description="t('admin.sessionSettings.sessionTtlDescription')"
-        :units="durationUnits"
-        :disabled="isSaving"
-        :summary="
-          t('admin.sessionSettings.willSaveAs', {
-            duration: formatDuration(sessionTtlSeconds),
-          })
-        "
-      />
-
-      <SessionDurationFieldRow
-        v-model="form.rememberMe"
-        :title="t('admin.sessionSettings.rememberMeTtl')"
-        :description="t('admin.sessionSettings.rememberMeTtlDescription')"
-        :units="durationUnits"
-        :disabled="isSaving"
-        :summary="
-          t('admin.sessionSettings.willSaveAs', {
-            duration: formatDuration(rememberMeTtlSeconds),
-          })
-        "
-      />
+      <SessionExpirationSettings :controller="controller" />
 
       <SessionAccessPolicyPanel
         :controller="controller"

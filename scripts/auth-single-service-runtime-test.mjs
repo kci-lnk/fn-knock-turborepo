@@ -11,6 +11,10 @@ import { promisify } from "node:util";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import { chromium } from "playwright";
 import { fetchRuntime, startRuntime } from "./runtime-test-harness.mjs";
+import {
+  sessionExpirationForm,
+  verifyOidcSessionExpiration,
+} from "./oidc-session-expiration-test.mjs";
 
 // Real HTTPS browser cookies and public admin APIs, with an external client
 // address carried over trusted PROXY protocol to avoid local-network exemptions.
@@ -22,7 +26,7 @@ let runtime;
 let browser;
 let ingress;
 let upstream;
-let agent;
+const ingressAgents = new Map();
 let recordLogin;
 const listen = (server) =>
   new Promise((resolve, reject) => {
@@ -57,7 +61,9 @@ try {
     );
     return result.data;
   };
+  const submissions = [];
   upstream = http.createServer((request, response) => {
+    if (sessionExpirationForm(request, response, submissions)) return;
     response.writeHead(200, { "content-type": "text/html" });
     response.end(`<html><body>single-service-ok:${request.url}</body></html>`);
   });
@@ -78,17 +84,23 @@ try {
     path.join(temporary, "cert.pem"),
   ]);
   const gatewayPort = Number(new URL(runtime.gatewayProxyUrl).port);
-  agent = new http.Agent({ keepAlive: false });
-  agent.createConnection = (_options, callback) => {
-    const socket = net.connect(gatewayPort, "127.0.0.1");
-    socket.once("error", callback);
-    socket.once("connect", () => {
-      socket.removeListener("error", callback);
-      socket.write(
-        `PROXY TCP4 203.0.113.79 127.0.0.1 45678 ${gatewayPort}\r\n`,
-      );
-      callback(null, socket);
-    });
+  const ingressAgent = (clientIp) => {
+    if (!ingressAgents.has(clientIp)) {
+      const agent = new http.Agent({ keepAlive: false });
+      agent.createConnection = (_options, callback) => {
+        const socket = net.connect(gatewayPort, "127.0.0.1");
+        socket.once("error", callback);
+        socket.once("connect", () => {
+          socket.removeListener("error", callback);
+          socket.write(
+            `PROXY TCP4 ${clientIp} 127.0.0.1 45678 ${gatewayPort}\r\n`,
+          );
+          callback(null, socket);
+        });
+      };
+      ingressAgents.set(clientIp, agent);
+    }
+    return ingressAgents.get(clientIp);
   };
   ingress = https.createServer(
     {
@@ -96,19 +108,25 @@ try {
       cert: await readFile(path.join(temporary, "cert.pem")),
     },
     (request, response) => {
+      const clientIp =
+        {
+          "follow-ip": "203.0.113.80",
+          oidc: "203.0.113.81",
+        }[request.headers["x-test-network"]] ?? "203.0.113.79";
       const headers = { ...request.headers, "x-forwarded-proto": "https" };
       for (const header of [
         "forwarded",
         "x-forwarded-for",
         "x-real-ip",
         "cf-connecting-ip",
+        "x-test-network",
       ])
         delete headers[header];
       const forwarded = http.request(
         {
           hostname: "127.0.0.1",
           port: gatewayPort,
-          agent,
+          agent: ingressAgent(clientIp),
           method: request.method,
           path: request.url,
           headers,
@@ -154,7 +172,7 @@ try {
     enabled: true,
     trusted_sources: ["127.0.0.1"],
   });
-  const setDomain = (cookie_domain) =>
+  const setDomain = (cookie_domain, cacheSeconds = 0) =>
     api("/api/admin/config/subdomain_mode", {
       root_domain: "abc.com",
       auth_host: "auth.abc.com",
@@ -162,7 +180,7 @@ try {
       cookie_domain,
       public_auth_base_url: authOrigin,
       public_https_port: publicPort,
-      auth_cache_ttl_seconds: 0,
+      auth_cache_ttl_seconds: cacheSeconds,
       auth_cache_unauthorized_ttl_seconds: 0,
     });
   await setDomain("");
@@ -198,9 +216,10 @@ try {
       "--host-resolver-rules=MAP *.abc.com 127.0.0.1, MAP *.def.com 127.0.0.1",
     ],
   });
-  const newContext = () =>
+  const newContext = (testNetwork) =>
     browser.newContext({
       ignoreHTTPSErrors: true,
+      extraHTTPHeaders: testNetwork ? { "x-test-network": testNetwork } : {},
       // Incognito contexts can inherit the system proxy despite launch flags.
       // Bypass every destination so these local test domains stay local.
       proxy: { server: "http://127.0.0.1:9", bypass: "*" },
@@ -421,11 +440,14 @@ try {
     { subdomain_access: { mode: "all", hosts: [], streams: [] } },
     "PATCH",
   );
-  await api(`/api/admin/auth/accounts/${account.id}/totp/bind`, {
-    secret,
-    token: totp(),
-    comment: "Passkey logout regression",
-  });
+  const totpBoundAccount = await api(
+    `/api/admin/auth/accounts/${account.id}/totp/bind`,
+    {
+      secret,
+      token: totp(),
+      comment: "Passkey logout regression",
+    },
+  );
   await api("/api/admin/auth/mode/switch", { mode: "totp" });
   context = await newContext();
   page = await context.newPage();
@@ -595,9 +617,20 @@ try {
     "PASS HTTPS virtual Passkey login, Home JSON logout, four repeated service logouts, auth-origin migration, and explicit Passkey re-login",
   );
   await context.close();
+  await setDomain("", 120);
+  await verifyOidcSessionExpiration({
+    api,
+    newContext,
+    adminOrigin: runtime.adminUrl,
+    authOrigin,
+    serviceOrigin: allowedOrigin,
+    totpId: totpBoundAccount.sourceTotpId,
+    cookieName,
+    submissions,
+  });
 } finally {
   await browser?.close();
-  agent?.destroy();
+  for (const agent of ingressAgents.values()) agent.destroy();
   await close(ingress);
   await close(upstream);
   await runtime?.stop();

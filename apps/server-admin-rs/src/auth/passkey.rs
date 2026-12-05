@@ -553,7 +553,7 @@ async fn auth_verify(
             ));
         }
     };
-    if created.ttl_seconds <= 0 {
+    if created.cookie_max_age_seconds <= 0 {
         return with_auth_headers(response::error(
             StatusCode::INTERNAL_SERVER_ERROR,
             passkey_text(&translator, "createSessionFailed"),
@@ -571,7 +571,7 @@ async fn auth_verify(
     );
     let cookie = cookies::session_cookie(
         &created.session_id,
-        created.ttl_seconds,
+        created.cookie_max_age_seconds,
         resolve_cookie_domain(&config, &headers).as_deref(),
     );
     let cookie_header = match HeaderValue::from_str(&cookie) {

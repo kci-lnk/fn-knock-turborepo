@@ -305,6 +305,53 @@ async fn stale_whitelist_replace_cannot_recreate_a_deleted_record() {
 }
 
 #[tokio::test]
+async fn sliding_grant_can_only_be_extended_by_its_live_owner() {
+    let (_dir, store) = open_test_store().await;
+    let now = crate::time_utils::now_seconds();
+    let record: WhitelistRecord = serde_json::from_value(json!({
+        "id": "whitelist:bound-session", "ip": "203.0.113.10", "expireAt": now + 60,
+        "source": "auto", "status": "active"
+    }))
+    .unwrap();
+    store.insert_whitelist_record(&record).await.unwrap();
+    for id in ["original-owner", "other-session"] {
+        store
+            .set_json_value_ex(
+                &crate::auth_session_keys::session_key(id),
+                &json!({ "live": true }),
+                120,
+            )
+            .await
+            .unwrap();
+    }
+    store
+        .set_auth_mobility_whitelist_owner(&record.id, "original-owner", 60)
+        .await
+        .unwrap();
+    let mut extension = record.clone();
+    extension.expire_at = Some(now + 90);
+    assert!(
+        !store
+            .replace_whitelist_record_if_current(&record, &extension, Some("other-session"))
+            .await
+            .unwrap()
+    );
+    assert!(
+        store
+            .replace_whitelist_record_if_current(&record, &extension, Some("original-owner"))
+            .await
+            .unwrap()
+    );
+    store.delete_session("original-owner").await.unwrap();
+    assert!(
+        !store
+            .replace_whitelist_record_if_current(&extension, &record, Some("original-owner"))
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
 async fn whitelist_record_writes_keep_typed_shadow_in_the_same_transaction() {
     let (_dir, store) = open_test_store().await;
     let record = WhitelistRecord {

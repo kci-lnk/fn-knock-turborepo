@@ -83,14 +83,19 @@ pub async fn create_login_session(
 ) -> anyhow::Result<CreatedLoginSession> {
     let session_id = hex::encode(rand::random::<[u8; 16]>());
     let settings = AuthCredentialSettings::from_config(config);
-    let ttl_seconds = if input.remember_me {
+    let now_ms = time_utils::now_ms();
+    let expiration = settings.expiration;
+    let (idle_seconds, max_seconds) = expiration.durations(input.remember_me);
+    let ttl_seconds = if expiration.sliding {
+        idle_seconds
+    } else if input.remember_me {
         settings.remember_me_ttl_seconds
     } else {
         settings.session_ttl_seconds
     };
-    let now = now_seconds();
+    let now = now_ms.div_euclid(1000);
     let expire_at = now + ttl_seconds;
-    let expires_at = time_utils::iso_after_seconds(ttl_seconds);
+    let expires_at = time_utils::iso_from_ms(now_ms + ttl_seconds * 1000);
     let normalized_client_ip = normalized_or_trimmed_ip(&input.client_ip);
     let client_ip_for_session = if normalized_client_ip.is_empty() {
         "unknown".to_string()
@@ -120,6 +125,12 @@ pub async fn create_login_session(
     });
     let session_stream_access_expires_at = input.totp_credential.as_ref().and_then(|credential| {
         stream_access_expires_at(&settings, &expires_at, &credential.subdomain_access)
+    });
+    let sliding_expiration = expiration.sliding.then(|| SlidingSessionExpiration {
+        idle_seconds,
+        absolute_expires_at: time_utils::iso_from_ms(now_ms + max_seconds * 1000),
+        stream_follows_session: settings.post_login_ip_grant_mode == "follow_session"
+            && session_stream_access_expires_at.is_some(),
     });
 
     if !normalized_client_ip.is_empty() && effective_post_login_mode != "disabled" {
@@ -158,8 +169,10 @@ pub async fn create_login_session(
         comment: session_comment.clone(),
         ip: client_ip_for_session.clone(),
         user_agent: input.user_agent.clone(),
-        login_time: time_utils::now_iso(),
+        login_time: time_utils::iso_from_ms(now_ms),
         expires_at: Some(expires_at.clone()),
+        sliding_expiration,
+        browser_cookie_refreshed_at_ms: None,
         ip_location: ip_location.clone(),
     };
     if let Err(error) = state
@@ -272,7 +285,10 @@ pub async fn create_login_session(
 
     Ok(CreatedLoginSession {
         session_id,
-        ttl_seconds,
+        cookie_max_age_seconds: match session.sliding_expiration.as_ref() {
+            Some(expiration) => expiration.cookie_max_age(time_utils::now_ms()).unwrap_or(0),
+            None => ttl_seconds,
+        },
         grant_type,
         expires_at,
         whitelist_record_id,

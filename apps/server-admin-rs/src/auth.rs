@@ -15,5 +15,6 @@ pub(crate) mod passkey;
 pub(crate) mod password;
 pub(crate) mod request_context;
 pub(crate) mod routes;
+pub(crate) mod session_expiration;
 
 pub(crate) use routes::*;

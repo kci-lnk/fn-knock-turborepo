@@ -1905,8 +1905,22 @@ export const zhHantAdmin = {
     description:
       "統一管理登入憑據簽發後的會話時長，以及登入成功後是否自動給當前 IP 授權。",
     newSessionsOnlyTitle: "修改後僅影響新的登入會話",
-    newSessionsOnlyDescription:
-      "已經簽發的 Cookie、Redis 會話和登入後 IP 授權不會被追溯改寫，新設定會在下一次 TOTP 或 Passkey 登入時生效。",
+    newSessionsOnlyDescription: "儲存後，新策略和時長僅適用於新登入。已簽發的工作階段會沿用原設定。",
+    expirationMode: "工作階段續期策略",
+    expirationModes: {
+      sliding: "滑動續期",
+      slidingDescription: "受保護的存取會延長閒置期限，最長有效期從登入時計算。",
+      fixed: "固定有效期",
+      fixedDescription: "工作階段從登入時起按設定的時長到期。",
+    },
+    normalLogin: "普通登入",
+    rememberedLogin: "記住我",
+    idleTtl: "閒置有效期",
+    idleTtlDescription: "在這段時間內沒有符合條件的存取，工作階段就會到期。",
+    maxTtl: "最長有效期",
+    maxTtlDescription: "從登入開始計算，持續存取也不能超過此時限。",
+    slidingDurationRange: "有效期須介於 60 秒與 5 年之間。",
+    slidingMaxTooShort: "最長有效期不能短於閒置有效期。",
     sessionTtl: "普通登入有效期",
     sessionTtlDescription:
       "管理員完成驗證但未勾選「記住我」時，會話保持有效的時長。",
@@ -6178,6 +6192,7 @@ export const zhHantAdmin = {
       loginMethod: "登入方式",
       loginTime: "登入時間",
       expiresAt: "過期時間",
+      absoluteExpiresAt: "最晚到期時間",
       actions: "操作",
     },
     credentialMethods: {

@@ -91,6 +91,8 @@ export type LoginSession = {
   userAgent: string;
   loginTime: string;
   expiresAt?: string;
+  slidingExpiration?:
+    ApiContractComponents["schemas"]["SlidingSessionExpirationData"] | null;
   ipLocation?: string;
 };
 

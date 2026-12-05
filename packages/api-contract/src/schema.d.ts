@@ -8244,10 +8244,20 @@ export interface components {
             /** Format: int64 */
             post_login_ip_grant_ttl_seconds?: number | null;
             /** Format: int64 */
+            remember_me_idle_ttl_seconds: number;
+            /** Format: int64 */
+            remember_me_max_ttl_seconds: number;
+            /** Format: int64 */
             remember_me_ttl_seconds: number;
+            /** @enum {string} */
+            session_expiration_mode: "sliding" | "fixed";
+            /** Format: int64 */
+            session_idle_ttl_seconds: number;
             session_ip_mobility_enabled: boolean;
             /** Format: int64 */
             session_ip_mobility_window_seconds: number;
+            /** Format: int64 */
+            session_max_ttl_seconds: number;
             /** Format: int64 */
             session_ttl_seconds: number;
         };
@@ -8258,10 +8268,20 @@ export interface components {
             /** Format: int64 */
             post_login_ip_grant_ttl_seconds?: number | null;
             /** Format: int64 */
+            remember_me_idle_ttl_seconds?: number | null;
+            /** Format: int64 */
+            remember_me_max_ttl_seconds?: number | null;
+            /** Format: int64 */
             remember_me_ttl_seconds?: number | null;
+            /** @enum {string|null} */
+            session_expiration_mode?: "sliding" | "fixed" | null;
+            /** Format: int64 */
+            session_idle_ttl_seconds?: number | null;
             session_ip_mobility_enabled?: boolean | null;
             /** Format: int64 */
             session_ip_mobility_window_seconds?: number | null;
+            /** Format: int64 */
+            session_max_ttl_seconds?: number | null;
             /** Format: int64 */
             session_ttl_seconds?: number | null;
         };
@@ -12709,9 +12729,16 @@ export interface components {
             loginTime?: string | null;
             method?: string | null;
             mobility?: null | components["schemas"]["SessionMobilitySummaryData"];
+            slidingExpiration?: null | components["schemas"]["SlidingSessionExpirationData"];
             totpId?: string | null;
             trimMediaAttachments?: components["schemas"]["SessionAttachmentData"][] | null;
             userAgent?: string | null;
+        };
+        SlidingSessionExpirationData: {
+            absoluteExpiresAt: string;
+            /** Format: int64 */
+            idleSeconds: number;
+            streamFollowsSession: boolean;
         };
         SmartConnectAvailabilityData: {
             available: boolean;

@@ -1962,8 +1962,22 @@ export const zhCNAdmin = {
     description:
       "统一管理登录凭据签发后的会话时长，以及登录成功后是否自动给当前 IP 授权。",
     newSessionsOnlyTitle: "修改后仅影响新的登录会话",
-    newSessionsOnlyDescription:
-      "已经签发的 Cookie、Redis 会话和登录后 IP 授权不会被追溯改写，新设置会在下一次 TOTP 或 Passkey 登录时生效。",
+    newSessionsOnlyDescription: "保存后，新策略和时长仅对新登录生效。已签发的会话继续按原策略和时长运行。",
+    expirationMode: "会话续期策略",
+    expirationModes: {
+      sliding: "滑动续期",
+      slidingDescription: "受保护的访问会延长空闲期限，最长有效期从登录时计算。",
+      fixed: "固定有效期",
+      fixedDescription: "会话从登录时起按设定时长到期。",
+    },
+    normalLogin: "普通登录",
+    rememberedLogin: "记住我",
+    idleTtl: "空闲有效期",
+    idleTtlDescription: "在这段时间内没有符合条件的访问，会话会到期。",
+    maxTtl: "最长有效期",
+    maxTtlDescription: "从登录开始计算，持续访问也不能超过这个时限。",
+    slidingDurationRange: "有效期须介于 60 秒和 5 年之间。",
+    slidingMaxTooShort: "最长有效期不能短于空闲有效期。",
     sessionTtl: "普通登录有效期",
     sessionTtlDescription:
       "管理员完成验证但未勾选“记住我”时，会话保持有效的时长。",
@@ -6262,6 +6276,7 @@ export const zhCNAdmin = {
       loginMethod: "登录方式",
       loginTime: "登录时间",
       expiresAt: "过期时间",
+      absoluteExpiresAt: "最晚到期时间",
       actions: "操作",
     },
     credentialMethods: {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::{auth::session_expiration::SessionRenewal, time_utils};
 
 impl Store {
     pub async fn add_session(
@@ -131,6 +132,97 @@ impl Store {
                 _ => {
                     return Err(crate::storage::storage_error(
                         "unexpected session update CAS result",
+                    ));
+                }
+            }
+        }
+    }
+
+    pub(crate) async fn renew_login_session(
+        &self,
+        session_id: &str,
+    ) -> crate::storage::StorageResult<SessionRenewal> {
+        let mut conn = self.conn();
+        let keys = [
+            crate::auth_session_keys::session_key(session_id),
+            auth_mobility_binding_key(
+                "proxy-session",
+                &auth_mobility_subject_hash("proxy-session", session_id),
+            ),
+            auth_mobility_session_index_key(session_id),
+            auth_mobility_timeline_key(session_id),
+            auth_mobility_summary_key(session_id),
+            auth_mobility_session_pending_whitelist_key(session_id),
+            auth_mobility_active_ip_zset_key(session_id),
+            auth_mobility_active_ip_details_key(session_id),
+        ];
+        loop {
+            let Some(expected_raw) = conn.get::<_, Option<String>>(&keys[0]).await? else {
+                return Ok(SessionRenewal::Expired);
+            };
+            let session: LoginSession = serde_json::from_str(&expected_raw)?;
+            let Some(expiration) = session.sliding_expiration.as_ref() else {
+                return Ok(SessionRenewal::Unchanged);
+            };
+            let now_ms = time_utils::now_ms();
+            if time_utils::parse_iso_ms(&expiration.absolute_expires_at)
+                .is_none_or(|deadline| deadline <= now_ms)
+            {
+                return Ok(SessionRenewal::Expired);
+            }
+            let Some(current_ms) = session
+                .expires_at
+                .as_deref()
+                .and_then(time_utils::parse_iso_ms)
+                .filter(|deadline| *deadline > now_ms)
+            else {
+                return Ok(SessionRenewal::Expired);
+            };
+            let next_expiry_ms = expiration.next_expiry_ms(current_ms, now_ms);
+            let refresh_cookie = expiration.cookie_refresh_due(
+                &session.login_time,
+                session.browser_cookie_refreshed_at_ms,
+                now_ms,
+            );
+            if next_expiry_ms.is_none() && !refresh_cookie {
+                return Ok(SessionRenewal::Unchanged);
+            }
+            // Keep auxiliary fields and concurrent comment/IP updates intact.
+            let mut next: Value = serde_json::from_str(&expected_raw)?;
+            if let Some(next_ms) = next_expiry_ms {
+                let next_expiry = time_utils::iso_from_ms(next_ms);
+                next["expiresAt"] = Value::String(next_expiry.clone());
+                if expiration.stream_follows_session && session.stream_access_expires_at.is_some() {
+                    next["streamAccessExpiresAt"] = Value::String(next_expiry);
+                }
+            }
+            if refresh_cookie {
+                next["browserCookieRefreshedAtMs"] = json!(now_ms);
+            }
+
+            let result: i64 = redis::cmd("EVAL")
+                .arg("-- fn-knock:eval:renew-session-json-cas:v1")
+                .arg(keys.len())
+                .arg(keys.as_slice())
+                .arg(expected_raw)
+                .arg(serde_json::to_string(&next)?)
+                .arg(current_ms)
+                .arg(next_expiry_ms.unwrap_or(current_ms))
+                .arg(session_id)
+                .query_async(&mut conn)
+                .await?;
+            match result {
+                1 => {
+                    return Ok(SessionRenewal::Updated {
+                        deadline_extended: next_expiry_ms.is_some(),
+                        refresh_cookie,
+                    });
+                }
+                -1 => return Ok(SessionRenewal::Expired),
+                0 => continue,
+                _ => {
+                    return Err(crate::storage::storage_error(
+                        "unexpected session renewal result",
                     ));
                 }
             }

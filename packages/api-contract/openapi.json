@@ -2525,7 +2525,26 @@
               "null"
             ]
           },
+          "remember_me_idle_ttl_seconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "remember_me_max_ttl_seconds": {
+            "format": "int64",
+            "type": "integer"
+          },
           "remember_me_ttl_seconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "session_expiration_mode": {
+            "enum": [
+              "sliding",
+              "fixed"
+            ],
+            "type": "string"
+          },
+          "session_idle_ttl_seconds": {
             "format": "int64",
             "type": "integer"
           },
@@ -2533,6 +2552,10 @@
             "type": "boolean"
           },
           "session_ip_mobility_window_seconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "session_max_ttl_seconds": {
             "format": "int64",
             "type": "integer"
           },
@@ -2544,6 +2567,11 @@
         "required": [
           "session_ttl_seconds",
           "remember_me_ttl_seconds",
+          "session_expiration_mode",
+          "session_idle_ttl_seconds",
+          "session_max_ttl_seconds",
+          "remember_me_idle_ttl_seconds",
+          "remember_me_max_ttl_seconds",
           "post_login_ip_grant_mode",
           "session_ip_mobility_enabled",
           "session_ip_mobility_window_seconds",
@@ -2577,7 +2605,38 @@
               "null"
             ]
           },
+          "remember_me_idle_ttl_seconds": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "remember_me_max_ttl_seconds": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "remember_me_ttl_seconds": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "session_expiration_mode": {
+            "enum": [
+              "sliding",
+              "fixed"
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_idle_ttl_seconds": {
             "format": "int64",
             "type": [
               "integer",
@@ -2591,6 +2650,13 @@
             ]
           },
           "session_ip_mobility_window_seconds": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "session_max_ttl_seconds": {
             "format": "int64",
             "type": [
               "integer",
@@ -21166,6 +21232,16 @@
               }
             ]
           },
+          "slidingExpiration": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SlidingSessionExpirationData"
+              }
+            ]
+          },
           "totpId": {
             "type": [
               "string",
@@ -21190,6 +21266,26 @@
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      },
+      "SlidingSessionExpirationData": {
+        "properties": {
+          "absoluteExpiresAt": {
+            "type": "string"
+          },
+          "idleSeconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "streamFollowsSession": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "idleSeconds",
+          "absoluteExpiresAt",
+          "streamFollowsSession"
         ],
         "type": "object"
       },

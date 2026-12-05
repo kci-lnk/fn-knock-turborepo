@@ -199,6 +199,7 @@ pub(super) fn normalize_auto_ip_grant_comment_value(
 pub(super) fn session_record(id: String, data: Value) -> Value {
     match data {
         Value::Object(mut object) => {
+            object.remove("browserCookieRefreshedAtMs");
             object.insert("id".to_string(), Value::String(id));
             Value::Object(object)
         }

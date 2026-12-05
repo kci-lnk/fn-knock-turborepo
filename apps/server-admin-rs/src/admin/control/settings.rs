@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+use crate::auth::session_expiration::SessionExpirationSettings;
+
 use super::{
     AUTH_MAX_TTL_SECONDS, AUTH_POST_LOGIN_IP_GRANT_TTL_SECONDS_DEFAULT,
     AUTH_REMEMBER_ME_TTL_SECONDS_DEFAULT, AUTH_SESSION_IP_MOBILITY_WINDOW_SECONDS_DEFAULT,
@@ -20,6 +22,7 @@ pub(super) fn normalize_auth_credential_settings(
     value: Value,
     legacy_auto_add_whitelist_on_login: Option<bool>,
 ) -> Value {
+    let expiration = SessionExpirationSettings::from_raw(&value);
     let session_ttl = bounded_int_like_node(
         &value,
         "session_ttl_seconds",
@@ -56,6 +59,11 @@ pub(super) fn normalize_auth_credential_settings(
     json!({
         "session_ttl_seconds": session_ttl,
         "remember_me_ttl_seconds": remember_ttl,
+        "session_expiration_mode": expiration.mode(),
+        "session_idle_ttl_seconds": expiration.session_idle,
+        "session_max_ttl_seconds": expiration.session_max,
+        "remember_me_idle_ttl_seconds": expiration.remember_me_idle,
+        "remember_me_max_ttl_seconds": expiration.remember_me_max,
         "post_login_ip_grant_mode": ip_grant_mode,
         "post_login_ip_grant_ttl_seconds": post_login_ip_grant_ttl_seconds,
         "session_ip_mobility_enabled": value
@@ -81,6 +89,11 @@ pub(super) fn is_allowed_auth_credential_setting(key: &str) -> bool {
         key,
         "session_ttl_seconds"
             | "remember_me_ttl_seconds"
+            | "session_expiration_mode"
+            | "session_idle_ttl_seconds"
+            | "session_max_ttl_seconds"
+            | "remember_me_idle_ttl_seconds"
+            | "remember_me_max_ttl_seconds"
             | "post_login_ip_grant_mode"
             | "post_login_ip_grant_ttl_seconds"
             | "session_ip_mobility_enabled"

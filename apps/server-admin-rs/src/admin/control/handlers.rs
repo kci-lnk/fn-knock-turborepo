@@ -1199,6 +1199,8 @@ mod tests {
                     post_login_ip_grant_mode: None,
                     post_login_ip_grant_record_id: None,
                     stream_access_expires_at: None,
+                    sliding_expiration: None,
+                    browser_cookie_refreshed_at_ms: None,
                     comment: None,
                     ip: session_ip.to_string(),
                     user_agent: "test".to_string(),

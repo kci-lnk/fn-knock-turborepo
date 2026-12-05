@@ -253,6 +253,16 @@ impl Store {
         previous: &WhitelistRecord,
         next: &WhitelistRecord,
     ) -> crate::storage::StorageResult<bool> {
+        self.replace_whitelist_record_if_current(previous, next, None)
+            .await
+    }
+
+    pub(crate) async fn replace_whitelist_record_if_current(
+        &self,
+        previous: &WhitelistRecord,
+        next: &WhitelistRecord,
+        session_id: Option<&str>,
+    ) -> crate::storage::StorageResult<bool> {
         if previous.id != next.id {
             return Err(crate::storage::storage_error(
                 "whitelist record id cannot change during replacement",
@@ -272,6 +282,7 @@ impl Store {
             previous,
             TypedWhitelistMutation::Upsert(typed_whitelist_record(next)?),
             pipe,
+            session_id,
         )
         .await
     }
@@ -298,6 +309,7 @@ impl Store {
                         id: id.to_string(),
                     },
                     pipe,
+                    None,
                 )
                 .await?
             {
@@ -333,6 +345,7 @@ impl Store {
                     &record,
                     TypedWhitelistMutation::Upsert(typed_whitelist_record(&next)?),
                     pipe,
+                    None,
                 )
                 .await?
             {
@@ -363,6 +376,7 @@ impl Store {
                     &previous,
                     TypedWhitelistMutation::Upsert(typed_whitelist_record(&next)?),
                     pipe,
+                    None,
                 )
                 .await?
             {

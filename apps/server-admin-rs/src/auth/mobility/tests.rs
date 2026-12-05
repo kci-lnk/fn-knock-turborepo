@@ -1512,6 +1512,8 @@ fn test_browser_session(ip: &str) -> LoginSession {
         post_login_ip_grant_mode: None,
         post_login_ip_grant_record_id: None,
         stream_access_expires_at: None,
+        sliding_expiration: None,
+        browser_cookie_refreshed_at_ms: None,
         comment: None,
         ip: ip.to_string(),
         user_agent: "video-player".to_string(),
@@ -1568,6 +1570,36 @@ async fn stable_session_read_paths_work_while_sqlite_writer_is_locked() {
     .await;
     database.execute_batch("ROLLBACK").unwrap();
     result.expect("stable session reads unexpectedly needed SQLite's writer");
+}
+
+#[tokio::test]
+async fn sliding_renewal_keeps_live_authority_when_the_sqlite_writer_is_busy() {
+    let (_directory, state) = mobility_test_state("sliding-write-budget").await;
+    let mut session = test_browser_session("203.0.113.10");
+    session.expires_at = Some(time_utils::iso_after_seconds(20));
+    session.sliding_expiration = Some(SlidingSessionExpiration {
+        idle_seconds: 60,
+        absolute_expires_at: time_utils::iso_after_seconds(50),
+        stream_follows_session: false,
+    });
+    state
+        .storage
+        .store
+        .add_session("sliding", &session, 20)
+        .await
+        .unwrap();
+    let database = tokio_rusqlite::rusqlite::Connection::open(&state.settings.sqlite_path).unwrap();
+    database.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        renew_browser_session(&state, "sliding", &session),
+    )
+    .await;
+    database.execute_batch("ROLLBACK").unwrap();
+    assert!(matches!(
+        result.unwrap().unwrap(),
+        SessionRenewal::Unchanged
+    ));
 }
 
 #[tokio::test]

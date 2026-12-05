@@ -107,6 +107,13 @@ pub struct LoginSession {
     pub login_time: String,
     #[serde(rename = "expiresAt", skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
+    #[serde(rename = "slidingExpiration", skip_serializing_if = "Option::is_none")]
+    pub sliding_expiration: Option<crate::auth::session_expiration::SlidingSessionExpiration>,
+    #[serde(
+        rename = "browserCookieRefreshedAtMs",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) browser_cookie_refreshed_at_ms: Option<i64>,
     #[serde(rename = "ipLocation", skip_serializing_if = "Option::is_none")]
     pub ip_location: Option<String>,
 }

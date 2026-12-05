@@ -2133,8 +2133,22 @@ export const jaJPAdmin = {
     description:
       "ログイン後のセッション有効期間と、現在の IP を自動的に許可するかどうかを設定します。",
     newSessionsOnlyTitle: "変更は新しいログインセッションにのみ影響します",
-    newSessionsOnlyDescription:
-      "発行済みの Cookie、Redis セッション、ログイン後の IP アクセス許可は変更されません。新しい設定は、次回 TOTP またはパスキーでログインしたときから有効になります。",
+    newSessionsOnlyDescription: "保存した変更は新しいログインに適用されます。発行済みのセッションには発行時の設定が適用されます。",
+    expirationMode: "セッションの有効期限ポリシー",
+    expirationModes: {
+      sliding: "スライド式有効期限",
+      slidingDescription: "認証が必要なリクエストでアイドル期限を延長します。有効期間の上限はログイン時から数えます。",
+      fixed: "固定有効期限",
+      fixedDescription: "ログインしてから設定した時間が経過すると期限切れになります。",
+    },
+    normalLogin: "通常ログイン",
+    rememberedLogin: "ログイン状態を保持",
+    idleTtl: "アイドルタイムアウト",
+    idleTtlDescription: "この時間内に対象のリクエストがなければ、セッションが期限切れになります。",
+    maxTtl: "最大有効期間",
+    maxTtlDescription: "アクセスが続いていても、ログインからこの時間が経過すると期限切れになります。",
+    slidingDurationRange: "有効期間は60秒から5年の範囲で設定してください。",
+    slidingMaxTooShort: "最大有効期間はアイドルタイムアウト以上にしてください。",
     sessionTtl: "通常ログインの有効期間",
     sessionTtlDescription:
       "ユーザーが「ログイン状態を保持」を選択せずに認証した場合のセッション有効期間です。",
@@ -6733,6 +6747,7 @@ export const jaJPAdmin = {
       loginMethod: "ログイン方法",
       loginTime: "ログイン時間",
       expiresAt: "有効期限",
+      absoluteExpiresAt: "最終有効期限",
       actions: "操作",
     },
     credentialMethods: {

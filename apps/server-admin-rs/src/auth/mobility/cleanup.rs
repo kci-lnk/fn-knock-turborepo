@@ -314,7 +314,15 @@ where
                 .as_deref()
                 .and_then(|expires_at| stream_access_expires_at(&settings, expires_at, &access))
         });
-        if session.stream_access_expires_at == next_expires_at {
+        let mut sliding_expiration = session.sliding_expiration.clone();
+        let stream_follows_session =
+            settings.post_login_ip_grant_mode == "follow_session" && next_expires_at.is_some();
+        let renewal_changed = sliding_expiration.as_mut().is_some_and(|expiration| {
+            let changed = expiration.stream_follows_session != stream_follows_session;
+            expiration.stream_follows_session = stream_follows_session;
+            changed
+        });
+        if session.stream_access_expires_at == next_expires_at && !renewal_changed {
             continue;
         }
         let mut updates = Map::new();
@@ -322,6 +330,12 @@ where
             "streamAccessExpiresAt".to_string(),
             next_expires_at.map(Value::String).unwrap_or(Value::Null),
         );
+        if renewal_changed {
+            updates.insert(
+                "slidingExpiration".to_string(),
+                serde_json::to_value(sliding_expiration)?,
+            );
+        }
         if state
             .storage
             .store

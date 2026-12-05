@@ -505,6 +505,8 @@ fn custom_post_login_grant_revoke_condition_matches_node() {
         post_login_ip_grant_mode: Some("custom".to_string()),
         post_login_ip_grant_record_id: None,
         stream_access_expires_at: None,
+        sliding_expiration: None,
+        browser_cookie_refreshed_at_ms: None,
         comment: None,
         ip: "203.0.113.8".to_string(),
         user_agent: "test".to_string(),

@@ -684,7 +684,7 @@ async fn create_session_response(
     }
     let cookie = cookies::session_cookie(
         &created.session_id,
-        created.ttl_seconds,
+        created.cookie_max_age_seconds,
         resolve_cookie_domain(config, headers).as_deref(),
     );
     let cookie_header = match HeaderValue::from_str(&cookie) {

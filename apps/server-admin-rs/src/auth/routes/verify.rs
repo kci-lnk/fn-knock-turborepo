@@ -1,6 +1,14 @@
 use super::*;
 use crate::auth::routes::subdomain_grant;
+use crate::auth::session_expiration::SessionRenewal;
 use crate::grpc_proto::SubdomainRuleMatch;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum BrowserSessionActivity {
+    Inspection,
+    AuthorizedHttp,
+    LegacyVerify,
+}
 
 pub(super) async fn verify(
     State(state): State<AppState>,
@@ -8,7 +16,15 @@ pub(super) async fn verify(
     uri: Uri,
 ) -> Response {
     let translator = Translator::from_state(&state).await;
-    match resolve_auth_access(&state, &headers, &uri, &translator).await {
+    match resolve_auth_access(
+        &state,
+        &headers,
+        &uri,
+        &translator,
+        BrowserSessionActivity::AuthorizedHttp,
+    )
+    .await
+    {
         Ok(access) if access.authenticated => {
             let mut response = with_auth_headers(
                 response::success_message(access.message.clone()).into_response(),
@@ -74,7 +90,14 @@ async fn build_auth_shell_data_scoped(
         .unwrap_or_else(|| json!({ "theme_color_preset": "default" }));
     let auth_shell_headers =
         cookies::without_cookie(headers, cookies::SUBDOMAIN_RULE_GRANT_COOKIE_NAME);
-    let mut access = resolve_auth_access(state, &auth_shell_headers, uri, &translator).await?;
+    let mut access = resolve_auth_access(
+        state,
+        &auth_shell_headers,
+        uri,
+        &translator,
+        BrowserSessionActivity::Inspection,
+    )
+    .await?;
     append_shared_session_cookie_for_auth_shell(state, &auth_shell_headers, &config, &mut access)
         .await?;
     let client_ip = client_ip_for_auth(&auth_shell_headers);
@@ -166,6 +189,7 @@ async fn build_auth_shell_data_scoped(
 #[derive(Debug)]
 pub(super) struct AuthAccess {
     pub(super) authenticated: bool,
+    pub(super) sliding_session: bool,
     pub(super) message: String,
     pub(super) grant_type: Option<String>,
     pub(super) deny_reason: Option<String>,
@@ -219,7 +243,13 @@ async fn append_shared_session_cookie_for_auth_shell(
     let Some(_) = resolve_cookie_domain(config, headers) else {
         return Ok(());
     };
-    let max_age = remaining_ms.saturating_add(999).div_euclid(1000).max(1);
+    let max_age = session.sliding_expiration.as_ref().map_or_else(
+        || remaining_ms.saturating_add(999).div_euclid(1000),
+        |expiration| expiration.cookie_max_age(time_utils::now_ms()).unwrap_or(0),
+    );
+    if max_age <= 0 {
+        return Ok(());
+    }
     access.set_cookies.extend(session_cookie_replacement(
         config,
         headers,
@@ -234,33 +264,22 @@ pub(super) async fn resolve_auth_access(
     headers: &HeaderMap,
     uri: &Uri,
     translator: &Translator,
-) -> anyhow::Result<AuthAccess> {
-    crate::auth::request_context::scope(
-        state,
-        resolve_auth_access_with_routed_upstream(state, headers, uri, translator, None, None, None),
-    )
-    .await
-}
-
-pub(super) async fn resolve_auth_access_with_routed_upstream(
-    state: &AppState,
-    headers: &HeaderMap,
-    uri: &Uri,
-    translator: &Translator,
-    routed_upstream: Option<&str>,
-    routed_upstream_host: Option<&str>,
-    routed_upstream_route_id: Option<&str>,
+    activity: BrowserSessionActivity,
 ) -> anyhow::Result<AuthAccess> {
     let config = crate::auth::request_context::config(state);
-    resolve_auth_access_with_routed_upstream_and_config(
+    crate::auth::request_context::scope(
         state,
-        headers,
-        uri,
-        translator,
-        config.as_ref(),
-        routed_upstream,
-        routed_upstream_host,
-        routed_upstream_route_id,
+        resolve_auth_access_with_routed_upstream_and_config(
+            state,
+            headers,
+            uri,
+            translator,
+            config.as_ref(),
+            None,
+            None,
+            None,
+            activity,
+        ),
     )
     .await
 }
@@ -275,12 +294,16 @@ pub(super) async fn resolve_auth_access_with_routed_upstream_and_config(
     routed_upstream: Option<&str>,
     routed_upstream_host: Option<&str>,
     routed_upstream_route_id: Option<&str>,
+    activity: BrowserSessionActivity,
 ) -> anyhow::Result<AuthAccess> {
     let client_ip = client_ip_for_auth(headers);
     let access_mode = requested_access_mode(headers);
-    let normal_access =
+    let mut normal_access =
         resolve_preflight_normal_access(state, headers, uri, config, &client_ip, access_mode)
             .await?;
+    if activity == BrowserSessionActivity::Inspection {
+        normal_access.sliding_session = None;
+    }
 
     resolve_auth_access_with_normal_access_and_rule_match(
         state,
@@ -294,6 +317,7 @@ pub(super) async fn resolve_auth_access_with_routed_upstream_and_config(
         routed_upstream,
         routed_upstream_host,
         routed_upstream_route_id,
+        activity,
     )
     .await
 }
@@ -311,9 +335,10 @@ pub(super) async fn resolve_auth_access_with_normal_access_and_rule_match(
     routed_upstream: Option<&str>,
     routed_upstream_host: Option<&str>,
     routed_upstream_route_id: Option<&str>,
+    activity: BrowserSessionActivity,
 ) -> anyhow::Result<AuthAccess> {
     let _phase = crate::auth::diagnostics::enter("verify");
-    let invalid_session_cookies = if normal_access.invalid_session_cookie {
+    let mut invalid_session_cookies = if normal_access.invalid_session_cookie {
         resolve_cookie_clear_domains(Some(config), headers)
             .into_iter()
             .map(|domain| cookies::session_clear_cookie(domain.as_deref()))
@@ -341,6 +366,7 @@ pub(super) async fn resolve_auth_access_with_normal_access_and_rule_match(
             }
             return Ok(AuthAccess {
                 authenticated: true,
+                sliding_session: false,
                 message: auth_route_text(translator, "authenticated"),
                 grant_type: Some("subdomain_rule".to_string()),
                 deny_reason: None,
@@ -351,12 +377,56 @@ pub(super) async fn resolve_auth_access_with_normal_access_and_rule_match(
     }
 
     if normal_access.authorized {
+        let mut deadline_extended = false;
+        if let Some((session_id, session)) = normal_access.sliding_session.as_ref() {
+            let refresh_cookie =
+                match auth_mobility::renew_browser_session(state, session_id, session).await? {
+                    SessionRenewal::Expired => {
+                        return Ok(AuthAccess {
+                            authenticated: false,
+                            sliding_session: false,
+                            message: auth_route_text(translator, "authenticationRequired"),
+                            grant_type: None,
+                            deny_reason: None,
+                            set_cookies: resolve_cookie_clear_domains(Some(config), headers)
+                                .into_iter()
+                                .map(|domain| cookies::session_clear_cookie(domain.as_deref()))
+                                .collect(),
+                            response_headers: Vec::new(),
+                        });
+                    }
+                    SessionRenewal::Updated {
+                        deadline_extended: updated,
+                        refresh_cookie,
+                    } => {
+                        deadline_extended = updated;
+                        refresh_cookie
+                    }
+                    SessionRenewal::Unchanged => false,
+                };
+            // Legacy VerifyAuth ignores cache scope but skips caching when it
+            // receives Set-Cookie. Use the precise session that granted access.
+            if (refresh_cookie || activity == BrowserSessionActivity::LegacyVerify)
+                && let Some(max_age) = session
+                    .sliding_expiration
+                    .as_ref()
+                    .and_then(|expiration| expiration.cookie_max_age(time_utils::now_ms()))
+            {
+                invalid_session_cookies.extend(session_cookie_replacement(
+                    config, headers, session_id, max_age,
+                ));
+            }
+        }
         let identity = inspect_auth_mobility_request(headers);
         if let Err(error) = auth_mobility::sync_trusted_request(
             state,
             client_ip,
             auth_mobility::AuthMobilityRestoreIdentity {
-                session_id: identity.session_id.as_deref(),
+                session_id: normal_access
+                    .sliding_session
+                    .as_ref()
+                    .map(|(session_id, _)| session_id.as_str())
+                    .or(identity.session_id.as_deref()),
                 fnos_token: identity.fnos_token.as_deref(),
                 trim_media_token: identity.trim_media_token.as_deref(),
                 app_binding: identity.app_binding,
@@ -365,6 +435,9 @@ pub(super) async fn resolve_auth_access_with_normal_access_and_rule_match(
         .await
         {
             tracing::warn!(%error, %client_ip, "failed to sync trusted auth mobility request");
+        }
+        if deadline_extended && let Some((id, session)) = normal_access.sliding_session.as_ref() {
+            auth_mobility::schedule_follow_session_grant_renewal(state, id, session);
         }
         // Recent-IP bookkeeping feeds scanner noise reduction and common
         // location statistics; it is not authorization authority. Do not make
@@ -377,6 +450,7 @@ pub(super) async fn resolve_auth_access_with_normal_access_and_rule_match(
         };
         return Ok(AuthAccess {
             authenticated: true,
+            sliding_session: normal_access.sliding_session.is_some(),
             message,
             grant_type,
             deny_reason: None,
@@ -398,6 +472,7 @@ pub(super) async fn resolve_auth_access_with_normal_access_and_rule_match(
             }
             return Ok(AuthAccess {
                 authenticated: true,
+                sliding_session: false,
                 message: auth_route_text(translator, "authenticated"),
                 grant_type: Some("subdomain_rule_login".to_string()),
                 deny_reason: None,
@@ -417,6 +492,7 @@ pub(super) async fn resolve_auth_access_with_normal_access_and_rule_match(
         }
         return Ok(AuthAccess {
             authenticated: false,
+            sliding_session: false,
             message: "Access denied by credential scope".to_string(),
             grant_type: None,
             deny_reason: Some(REAUTH_SCOPE_DENIED.to_string()),
@@ -440,6 +516,7 @@ pub(super) async fn resolve_auth_access_with_normal_access_and_rule_match(
         set_cookies.extend(share_access.set_cookies);
         return Ok(AuthAccess {
             authenticated: true,
+            sliding_session: false,
             message: auth_route_text(translator, "authenticated"),
             grant_type: Some("fnos_share".to_string()),
             deny_reason: None,
@@ -464,6 +541,7 @@ pub(super) async fn resolve_auth_access_with_normal_access_and_rule_match(
         }
         return Ok(AuthAccess {
             authenticated: true,
+            sliding_session: false,
             message: auth_route_text(translator, "authenticated"),
             grant_type: Some("subdomain_rule".to_string()),
             deny_reason: None,
@@ -476,6 +554,7 @@ pub(super) async fn resolve_auth_access_with_normal_access_and_rule_match(
         set_cookies.extend(share_access.set_cookies);
         return Ok(AuthAccess {
             authenticated: false,
+            sliding_session: false,
             message: auth_route_text(translator, "authenticationRequired"),
             grant_type: None,
             deny_reason: None,
@@ -486,6 +565,7 @@ pub(super) async fn resolve_auth_access_with_normal_access_and_rule_match(
 
     Ok(AuthAccess {
         authenticated: false,
+        sliding_session: false,
         message: auth_route_text(translator, "authenticationRequired"),
         grant_type: None,
         deny_reason: None,
@@ -544,6 +624,7 @@ fn rule_grant_headers(
 fn rate_limited_access(set_cookies: Vec<String>) -> AuthAccess {
     AuthAccess {
         authenticated: false,
+        sliding_session: false,
         message: "Too many temporary credentials requested".to_string(),
         grant_type: None,
         deny_reason: Some(subdomain_grant::RATE_LIMITED_ERROR.to_string()),

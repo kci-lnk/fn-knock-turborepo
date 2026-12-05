@@ -738,6 +738,7 @@ async fn handle_authorize_http(
             routed_upstream,
             routed_upstream_host,
             routed_upstream_route_id,
+            BrowserSessionActivity::AuthorizedHttp,
         )
         .await
         {
@@ -804,6 +805,7 @@ async fn handle_verify_auth(state: AppState, request: VerifyAuthRequest) -> Veri
         routed_upstream,
         routed_upstream_host,
         routed_upstream_route_id,
+        BrowserSessionActivity::LegacyVerify,
     )
     .await
     {
@@ -899,7 +901,8 @@ fn verify_auth_error_response(translator: &Translator) -> VerifyAuthResponse {
 }
 
 fn verify_cache_scope(access: &AuthAccess) -> AuthCacheScope {
-    if !access.set_cookies.is_empty()
+    if access.sliding_session
+        || !access.set_cookies.is_empty()
         || access
             .response_headers
             .iter()
@@ -1039,6 +1042,7 @@ async fn handle_verify_stream_auth(
         None,
         None,
         None,
+        BrowserSessionActivity::Inspection,
     )
     .await
     {
@@ -1126,10 +1130,23 @@ async fn resolve_stream_session_access(
 
 fn session_has_active_stream_access(session: &LoginSession) -> bool {
     match session.stream_access_expires_at.as_deref() {
+        Some(_)
+            if session
+                .sliding_expiration
+                .as_ref()
+                .is_some_and(|expiration| expiration.stream_follows_session) =>
+        {
+            session
+                .expires_at
+                .as_deref()
+                .and_then(time_utils::parse_iso_ms)
+                .is_some_and(|expires_at| expires_at > time_utils::now_ms())
+        }
         Some(expires_at) => time_utils::parse_iso_ms(expires_at)
             .is_some_and(|expires_at| expires_at > time_utils::now_ms()),
         None => {
-            session.grant_type.as_deref() == Some("login_ip_grant")
+            session.sliding_expiration.is_none()
+                && session.grant_type.as_deref() == Some("login_ip_grant")
                 && session.post_login_ip_grant_mode.as_deref() == Some("follow_session")
         }
     }
@@ -1287,6 +1304,7 @@ mod tests {
     fn access(grant_type: Option<&str>) -> AuthAccess {
         AuthAccess {
             authenticated: grant_type.is_some(),
+            sliding_session: false,
             message: String::new(),
             grant_type: grant_type.map(ToString::to_string),
             deny_reason: None,
@@ -1943,6 +1961,8 @@ mod tests {
             post_login_ip_grant_mode: None,
             post_login_ip_grant_record_id: None,
             stream_access_expires_at: None,
+            sliding_expiration: None,
+            browser_cookie_refreshed_at_ms: None,
             comment: None,
             ip: "203.0.113.10".to_string(),
             user_agent: "rule-test".to_string(),
@@ -2591,6 +2611,22 @@ mod tests {
 
         session.post_login_ip_grant_mode = Some("custom".to_string());
         assert!(!session_has_active_stream_access(&session));
+
+        session.post_login_ip_grant_mode = Some("follow_session".to_string());
+        session.sliding_expiration =
+            Some(crate::auth::session_expiration::SlidingSessionExpiration {
+                idle_seconds: 3600,
+                absolute_expires_at: time_utils::iso_after_seconds(7200),
+                stream_follows_session: false,
+            });
+        assert!(!session_has_active_stream_access(&session));
+        session
+            .sliding_expiration
+            .as_mut()
+            .unwrap()
+            .stream_follows_session = true;
+        session.stream_access_expires_at = Some("2000-01-01T00:00:00Z".to_string());
+        assert!(session_has_active_stream_access(&session));
     }
 
     #[tokio::test]
@@ -2647,6 +2683,8 @@ mod tests {
             post_login_ip_grant_mode: None,
             post_login_ip_grant_record_id: None,
             stream_access_expires_at: None,
+            sliding_expiration: None,
+            browser_cookie_refreshed_at_ms: None,
             comment: None,
             ip: "203.0.113.10".to_string(),
             user_agent: "stream-test".to_string(),
@@ -2911,6 +2949,8 @@ mod tests {
             post_login_ip_grant_mode: Some("custom".to_string()),
             post_login_ip_grant_record_id: None,
             stream_access_expires_at: Some(time_utils::iso_after_seconds(600)),
+            sliding_expiration: None,
+            browser_cookie_refreshed_at_ms: None,
             comment: None,
             ip: ip.to_string(),
             user_agent: "stream-test".to_string(),

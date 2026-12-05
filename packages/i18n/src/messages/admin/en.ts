@@ -2133,8 +2133,22 @@ export const enAdmin = {
     description:
       "Manage session lifetimes after login credentials are issued, and whether the current IP is authorized automatically after login.",
     newSessionsOnlyTitle: "Changes only affect new login sessions",
-    newSessionsOnlyDescription:
-      "Already issued cookies, Redis sessions, and post-login IP authorizations are not rewritten retroactively. New settings take effect on the next TOTP or Passkey login.",
+    newSessionsOnlyDescription: "Saved changes apply to new sign-ins. Active sessions keep the policy and durations they were issued with.",
+    expirationMode: "Session expiry policy",
+    expirationModes: {
+      sliding: "Sliding expiration",
+      slidingDescription: "Protected requests extend the idle deadline up to the maximum lifetime from sign-in.",
+      fixed: "Fixed expiration",
+      fixedDescription: "Sessions expire after the configured duration from sign-in.",
+    },
+    normalLogin: "Regular sign-in",
+    rememberedLogin: "Remember me",
+    idleTtl: "Idle timeout",
+    idleTtlDescription: "The session expires after this long without a qualifying request.",
+    maxTtl: "Maximum lifetime",
+    maxTtlDescription: "The session expires this long after sign-in, even while active.",
+    slidingDurationRange: "Enter a duration between 60 seconds and 5 years.",
+    slidingMaxTooShort: "The maximum lifetime must be at least as long as the idle timeout.",
     sessionTtl: "Regular login lifetime",
     sessionTtlDescription:
       "How long a session stays valid after an admin verifies without selecting Remember me.",
@@ -6743,6 +6757,7 @@ export const enAdmin = {
       loginMethod: "Login method",
       loginTime: "Login time",
       expiresAt: "Expires at",
+      absoluteExpiresAt: "Latest expiry",
       actions: "Actions",
     },
     credentialMethods: {

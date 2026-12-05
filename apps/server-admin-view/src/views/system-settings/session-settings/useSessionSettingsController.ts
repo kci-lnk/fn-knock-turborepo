@@ -22,9 +22,21 @@ import {
 } from "./sessionDurationModel";
 import { useSessionCookieScope } from "./useSessionCookieScope";
 
+const slidingDefaults = {
+  session_idle_ttl_seconds: 86_400,
+  session_max_ttl_seconds: 604_800,
+  remember_me_idle_ttl_seconds: 2_592_000,
+  remember_me_max_ttl_seconds: 31_536_000,
+};
+type SlidingField = keyof typeof slidingDefaults;
+const slidingFields = Object.keys(slidingDefaults) as SlidingField[];
+const maxTtlSeconds = 5 * 365 * 86_400;
+
 type SessionSettingsForm = {
+  expirationMode: "sliding" | "fixed";
   session: SessionDurationField;
   rememberMe: SessionDurationField;
+  sliding: Record<SlidingField, SessionDurationField>;
   postLoginIpGrantMode: PostLoginIpGrantMode;
   customGrant: SessionDurationField;
   sessionIpMobilityEnabled: boolean;
@@ -36,8 +48,23 @@ export function useSessionSettingsController() {
   const { t } = useI18n();
   const settings = ref<AuthCredentialSettings | null>(null);
   const form = reactive<SessionSettingsForm>({
+    expirationMode: "sliding",
     session: { value: 24, unit: "hour" },
     rememberMe: { value: 1, unit: "year" },
+    sliding: {
+      session_idle_ttl_seconds: splitDuration(
+        slidingDefaults.session_idle_ttl_seconds,
+      ),
+      session_max_ttl_seconds: splitDuration(
+        slidingDefaults.session_max_ttl_seconds,
+      ),
+      remember_me_idle_ttl_seconds: splitDuration(
+        slidingDefaults.remember_me_idle_ttl_seconds,
+      ),
+      remember_me_max_ttl_seconds: splitDuration(
+        slidingDefaults.remember_me_max_ttl_seconds,
+      ),
+    },
     postLoginIpGrantMode: "follow_session",
     customGrant: { value: 1, unit: "hour" },
     sessionIpMobilityEnabled: false,
@@ -99,6 +126,35 @@ export function useSessionSettingsController() {
   const rememberMeTtlSeconds = computed(() =>
     toDurationSeconds(form.rememberMe),
   );
+  const slidingSeconds = computed(() => ({
+    session_idle_ttl_seconds: toDurationSeconds(
+      form.sliding.session_idle_ttl_seconds,
+    ),
+    session_max_ttl_seconds: toDurationSeconds(
+      form.sliding.session_max_ttl_seconds,
+    ),
+    remember_me_idle_ttl_seconds: toDurationSeconds(
+      form.sliding.remember_me_idle_ttl_seconds,
+    ),
+    remember_me_max_ttl_seconds: toDurationSeconds(
+      form.sliding.remember_me_max_ttl_seconds,
+    ),
+  }));
+  const slidingDurationError = (idle: SlidingField, max: SlidingField) => {
+    const idleSeconds = slidingSeconds.value[idle];
+    const maxSeconds = slidingSeconds.value[max];
+    if (
+      idleSeconds < 60 ||
+      maxSeconds < 60 ||
+      idleSeconds > maxTtlSeconds ||
+      maxSeconds > maxTtlSeconds
+    ) {
+      return "admin.sessionSettings.slidingDurationRange";
+    }
+    return maxSeconds < idleSeconds
+      ? "admin.sessionSettings.slidingMaxTooShort"
+      : "";
+  };
   const customGrantTtlSeconds = computed(() =>
     toDurationSeconds(form.customGrant),
   );
@@ -107,19 +163,25 @@ export function useSessionSettingsController() {
   );
 
   const isDirty = computed(() => {
-    if (!settings.value) return false;
-    const storedGrantTtl =
-      settings.value.post_login_ip_grant_ttl_seconds ?? 3_600;
+    const stored = settings.value;
+    if (!stored) return false;
+    const storedGrantTtl = stored.post_login_ip_grant_ttl_seconds ?? 3_600;
     const shouldCompareCustomGrantTtl =
-      settings.value.post_login_ip_grant_mode === "custom" ||
+      stored.post_login_ip_grant_mode === "custom" ||
       form.postLoginIpGrantMode === "custom";
     return (
-      settings.value.session_ttl_seconds !== sessionTtlSeconds.value ||
-      settings.value.remember_me_ttl_seconds !== rememberMeTtlSeconds.value ||
-      settings.value.post_login_ip_grant_mode !== form.postLoginIpGrantMode ||
-      settings.value.session_ip_mobility_enabled !==
-        form.sessionIpMobilityEnabled ||
-      settings.value.session_ip_mobility_window_seconds !==
+      (stored.session_expiration_mode ?? "sliding") !== form.expirationMode ||
+      (form.expirationMode === "sliding"
+        ? slidingFields.some(
+            (key) =>
+              (stored[key] ?? slidingDefaults[key]) !==
+              slidingSeconds.value[key],
+          )
+        : stored.session_ttl_seconds !== sessionTtlSeconds.value ||
+          stored.remember_me_ttl_seconds !== rememberMeTtlSeconds.value) ||
+      stored.post_login_ip_grant_mode !== form.postLoginIpGrantMode ||
+      stored.session_ip_mobility_enabled !== form.sessionIpMobilityEnabled ||
+      stored.session_ip_mobility_window_seconds !==
         sessionIpMobilityWindowSeconds.value ||
       (shouldCompareCustomGrantTtl &&
         storedGrantTtl !== customGrantTtlSeconds.value)
@@ -158,6 +220,11 @@ export function useSessionSettingsController() {
 
   const applyFromSettings = (data: AuthCredentialSettings) => {
     settings.value = data;
+    form.expirationMode =
+      data.session_expiration_mode === "fixed" ? "fixed" : "sliding";
+    for (const key of slidingFields) {
+      form.sliding[key] = splitDuration(data[key] ?? slidingDefaults[key]);
+    }
     Object.assign(form.session, splitDuration(data.session_ttl_seconds));
     Object.assign(form.rememberMe, splitDuration(data.remember_me_ttl_seconds));
     form.postLoginIpGrantMode = data.post_login_ip_grant_mode;
@@ -199,16 +266,29 @@ export function useSessionSettingsController() {
     const nextCustomGrantTtl = customGrantTtlSeconds.value;
     const nextMobilityWindowSeconds = sessionIpMobilityWindowSeconds.value;
 
-    if (nextSessionTtl < 60 || nextRememberMeTtl < 60) {
+    const sliding = form.expirationMode === "sliding";
+    if (sliding) {
+      const durationError =
+        slidingDurationError(
+          "session_idle_ttl_seconds",
+          "session_max_ttl_seconds",
+        ) ||
+        slidingDurationError(
+          "remember_me_idle_ttl_seconds",
+          "remember_me_max_ttl_seconds",
+        );
+      if (durationError) {
+        showValidationError(durationError);
+        return;
+      }
+    } else if (nextSessionTtl < 60 || nextRememberMeTtl < 60) {
       toast.error(t("admin.sessionSettings.tooShort"), {
         description: t("admin.sessionSettings.sessionTooShortDescription"),
       });
       return;
     }
-    if (nextRememberMeTtl < nextSessionTtl) {
-      showValidationError(
-        "admin.sessionSettings.rememberMeShorterDescription",
-      );
+    if (!sliding && nextRememberMeTtl < nextSessionTtl) {
+      showValidationError("admin.sessionSettings.rememberMeShorterDescription");
       return;
     }
     if (form.postLoginIpGrantMode === "custom" && nextCustomGrantTtl < 60) {
@@ -219,8 +299,7 @@ export function useSessionSettingsController() {
     }
     if (
       form.sessionIpMobilityEnabled &&
-      (nextMobilityWindowSeconds < 60 ||
-        nextMobilityWindowSeconds > 24 * 3_600)
+      (nextMobilityWindowSeconds < 60 || nextMobilityWindowSeconds > 24 * 3_600)
     ) {
       showValidationError(
         "admin.sessionSettings.mobilityWindowInvalidDescription",
@@ -231,13 +310,16 @@ export function useSessionSettingsController() {
     await runSaveSettings(
       () =>
         ConfigAPI.updateAuthCredentialSettings({
-          session_ttl_seconds: nextSessionTtl,
-          remember_me_ttl_seconds: nextRememberMeTtl,
+          session_expiration_mode: form.expirationMode,
+          ...(sliding
+            ? slidingSeconds.value
+            : {
+                session_ttl_seconds: nextSessionTtl,
+                remember_me_ttl_seconds: nextRememberMeTtl,
+              }),
           post_login_ip_grant_mode: form.postLoginIpGrantMode,
           post_login_ip_grant_ttl_seconds:
-            form.postLoginIpGrantMode === "custom"
-              ? nextCustomGrantTtl
-              : null,
+            form.postLoginIpGrantMode === "custom" ? nextCustomGrantTtl : null,
           session_ip_mobility_enabled: form.sessionIpMobilityEnabled,
           session_ip_mobility_window_seconds: nextMobilityWindowSeconds,
         }),
@@ -274,6 +356,8 @@ export function useSessionSettingsController() {
     sessionIpMobilitySummary,
     sessionIpMobilityWindowSeconds,
     sessionTtlSeconds,
+    slidingDurationError,
+    slidingSeconds,
     showLoadingSkeleton,
   };
 }

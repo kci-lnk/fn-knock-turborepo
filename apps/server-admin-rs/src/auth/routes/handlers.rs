@@ -597,7 +597,7 @@ pub(super) async fn login(
         session_comment = ?created.session_comment,
         "created auth session"
     );
-    if created.ttl_seconds <= 0 {
+    if created.cookie_max_age_seconds <= 0 {
         return with_auth_headers(response::error(
             StatusCode::INTERNAL_SERVER_ERROR,
             auth_route_text(&translator, "createSessionFailed"),
@@ -616,7 +616,7 @@ pub(super) async fn login(
     let cookie_domain = resolve_cookie_domain(&config, &headers);
     let cookie = cookies::session_cookie(
         &created.session_id,
-        created.ttl_seconds,
+        created.cookie_max_age_seconds,
         cookie_domain.as_deref(),
     );
     let cookie_header = match login_session_cookie_header(
@@ -900,7 +900,7 @@ async fn password_login(
             ));
         }
     };
-    if created.ttl_seconds <= 0 {
+    if created.cookie_max_age_seconds <= 0 {
         return with_auth_headers(response::error(
             StatusCode::INTERNAL_SERVER_ERROR,
             auth_route_text(translator, "createSessionFailed"),
@@ -920,7 +920,7 @@ async fn password_login(
     let cookie_domain = resolve_cookie_domain(config, headers);
     let cookie = cookies::session_cookie(
         &created.session_id,
-        created.ttl_seconds,
+        created.cookie_max_age_seconds,
         cookie_domain.as_deref(),
     );
     let cookie_header =
@@ -952,9 +952,12 @@ async fn password_login(
     )
         .into_response();
     response.headers_mut().remove(header::SET_COOKIE);
-    for cookie in
-        session_cookie_replacement(config, headers, &created.session_id, created.ttl_seconds)
-    {
+    for cookie in session_cookie_replacement(
+        config,
+        headers,
+        &created.session_id,
+        created.cookie_max_age_seconds,
+    ) {
         append_set_cookie_header(
             response.headers_mut(),
             cookie,

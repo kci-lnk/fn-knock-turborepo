@@ -152,6 +152,11 @@ pub fn default_config() -> Value {
     let auth_credential_settings = json!({
         "session_ttl_seconds": 86400,
         "remember_me_ttl_seconds": 31536000,
+        "session_expiration_mode": "sliding",
+        "session_idle_ttl_seconds": 86400,
+        "session_max_ttl_seconds": 604800,
+        "remember_me_idle_ttl_seconds": 2592000,
+        "remember_me_max_ttl_seconds": 31536000,
         "post_login_ip_grant_mode": "follow_session",
         "post_login_ip_grant_ttl_seconds": 3600,
         "session_ip_mobility_enabled": false,

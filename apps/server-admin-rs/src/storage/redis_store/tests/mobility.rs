@@ -1,6 +1,115 @@
 use super::*;
 
 #[tokio::test]
+async fn sliding_renewal_extends_storage_once_and_does_not_restore_a_revoked_session() {
+    use crate::auth::session_expiration::{SessionRenewal, SlidingSessionExpiration};
+    use crate::time_utils::{iso_from_ms, now_ms};
+
+    let (_dir, store) = open_test_store().await;
+    let id = "sliding-test-session";
+    let now = now_ms();
+    let absolute = iso_from_ms(now + 50_000);
+    let mut session = new_login_session("totp", "TOTP", "203.0.113.11", "test", 20);
+    session.expires_at = Some(iso_from_ms(now + 20_000));
+    session.stream_access_expires_at = session.expires_at.clone();
+    session.comment = Some("preserved by renewal".to_string());
+    session.sliding_expiration = Some(SlidingSessionExpiration {
+        idle_seconds: 60,
+        absolute_expires_at: absolute.clone(),
+        stream_follows_session: true,
+    });
+    store.add_session(id, &session, 20).await.unwrap();
+
+    let (first, second) =
+        tokio::join!(store.renew_login_session(id), store.renew_login_session(id));
+    assert!(matches!(
+        (first.unwrap(), second.unwrap()),
+        (
+            SessionRenewal::Updated {
+                deadline_extended: true,
+                refresh_cookie: false
+            },
+            SessionRenewal::Unchanged
+        ) | (
+            SessionRenewal::Unchanged,
+            SessionRenewal::Updated {
+                deadline_extended: true,
+                refresh_cookie: false
+            }
+        )
+    ));
+    let current = store.get_session(id).await.unwrap().unwrap();
+    assert_eq!(current.expires_at.as_ref(), Some(&absolute));
+    assert_eq!(current.stream_access_expires_at.as_ref(), Some(&absolute));
+    assert_eq!(current.comment, session.comment);
+    let ttl: i64 = redis::cmd("PTTL")
+        .arg(crate::auth_session_keys::session_key(id))
+        .query_async(&mut store.conn())
+        .await
+        .unwrap();
+    assert!(
+        ttl > 20_000 && ttl <= 50_000,
+        "TTL must follow the renewed deadline"
+    );
+    store.delete_session(id).await.unwrap();
+    assert!(matches!(
+        store.renew_login_session(id).await.unwrap(),
+        SessionRenewal::Expired
+    ));
+}
+
+#[tokio::test]
+async fn sliding_cookie_refresh_at_hard_deadline_updates_only_cookie_metadata() {
+    use crate::auth::session_expiration::{SessionRenewal, SlidingSessionExpiration};
+    use crate::time_utils::{iso_from_ms, now_ms};
+
+    let (_dir, store) = open_test_store().await;
+    let id = "long-sliding-session";
+    let now = now_ms();
+    let day_seconds = 24 * 3600;
+    let day_ms = day_seconds * 1000;
+    let mut session = new_login_session("totp", "TOTP", "203.0.113.11", "test", 370 * day_seconds);
+    session.login_time = iso_from_ms(now - 90 * day_ms);
+    let deadline = iso_from_ms(now + 370 * day_ms);
+    session.expires_at = Some(deadline.clone());
+    session.sliding_expiration = Some(SlidingSessionExpiration {
+        idle_seconds: 460 * day_seconds,
+        absolute_expires_at: deadline,
+        stream_follows_session: false,
+    });
+    // Use a deliberately earlier storage TTL to prove the cookie write keeps it.
+    store
+        .add_session(id, &session, 370 * day_seconds - 120)
+        .await
+        .unwrap();
+    let key = crate::auth_session_keys::session_key(id);
+    assert!(matches!(
+        store.renew_login_session(id).await.unwrap(),
+        SessionRenewal::Updated {
+            deadline_extended: false,
+            refresh_cookie: true,
+        }
+    ));
+    let updated = store.get_session(id).await.unwrap().unwrap();
+    assert_eq!(updated.expires_at, session.expires_at);
+    assert!(
+        updated
+            .browser_cookie_refreshed_at_ms
+            .is_some_and(|refreshed| refreshed >= now)
+    );
+    let ttl: i64 = redis::cmd("PTTL")
+        .arg(key)
+        .query_async(&mut store.conn())
+        .await
+        .unwrap();
+    assert!(ttl <= (370 * day_seconds - 120) * 1000);
+    assert!(matches!(
+        store.renew_login_session(id).await.unwrap(),
+        SessionRenewal::Unchanged
+    ));
+}
+
+#[tokio::test]
 async fn binding_keep_ttl_rejects_missing_keys_and_preserves_persistent_keys() {
     let (_dir, store) = open_test_store().await;
     store

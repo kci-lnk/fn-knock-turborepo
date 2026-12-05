@@ -49,6 +49,7 @@ const translate = (key: string, params?: Record<string, string>) =>
 const sessions = ref<SessionRecord[]>([]);
 const showDetail = ref(false);
 const detailSession = ref<SessionRecord | null>(null);
+let detailRequest = 0;
 
 const { isPending: isLoading, run: runLoadSessions } = useAsyncAction({
   onError: (error) => {
@@ -84,7 +85,12 @@ const detailFieldDefinitions = [
   { key: "ipLocation", labelKey: "admin.sessions.table.ipLocation" },
   { key: "userAgent", labelKey: "User-Agent" },
   { key: "loginTime", labelKey: "admin.sessions.table.loginTime" },
+  { key: "expirationMode", labelKey: "admin.sessionSettings.expirationMode" },
   { key: "expiresAt", labelKey: "admin.sessions.table.expiresAt" },
+  {
+    key: "absoluteExpiresAt",
+    labelKey: "admin.sessions.table.absoluteExpiresAt",
+  },
 ] as const;
 
 const localizedDetailFieldDefinitions = computed(() =>
@@ -96,9 +102,20 @@ const localizedDetailFieldDefinitions = computed(() =>
 
 const hasSessions = computed(() => sessions.value.length > 0);
 
+const expirationModeLabel = (session: SessionRecord) =>
+  t(
+    `admin.sessionSettings.expirationModes.${session.slidingExpiration ? "sliding" : "fixed"}`,
+  );
+
 const detailItems = computed(() => {
+  const session = detailSession.value;
+  if (!session) return [];
   return buildDetailFields(
-    detailSession.value,
+    {
+      ...session,
+      expirationMode: expirationModeLabel(session),
+      absoluteExpiresAt: session.slidingExpiration?.absoluteExpiresAt,
+    },
     localizedDetailFieldDefinitions.value,
     {
       format: (key, value) => {
@@ -111,7 +128,11 @@ const detailItems = computed(() => {
         if (key === "credentialName" && detailSession.value) {
           return getSessionCredentialDisplayName(detailSession.value);
         }
-        if (key === "loginTime" || key === "expiresAt") {
+        if (
+          key === "loginTime" ||
+          key === "expiresAt" ||
+          key === "absoluteExpiresAt"
+        ) {
           return formatDateTimeSafe(
             value as string | number | Date | null | undefined,
             { locale: locale.value },
@@ -138,9 +159,25 @@ async function fetchSessions() {
   });
 }
 
-function openDetail(session: SessionRecord) {
+async function openDetail(session: SessionRecord) {
+  const request = ++detailRequest;
   detailSession.value = session;
   showDetail.value = true;
+  try {
+    const latest = await SessionAPI.get(session.id);
+    if (request === detailRequest && showDetail.value) {
+      detailSession.value = latest;
+      sessions.value = sessions.value.map((row) =>
+        row.id === latest.id ? latest : row,
+      );
+    }
+  } catch (error) {
+    if (request === detailRequest && showDetail.value) {
+      toast.error(t("admin.sessions.loadFailed"), {
+        description: extractErrorMessage(error, t("admin.sessions.loadFailed")),
+      });
+    }
+  }
 }
 
 function openMobility(session: SessionRecord) {
@@ -312,11 +349,14 @@ watch(
               </TableCell>
 
               <TableCell>
-                <div class="text-sm">
+                <div class="space-y-1 text-sm">
                   <HumanFriendlyTime
                     :value="session.expiresAt"
                     :locale="locale"
                   />
+                  <div class="text-xs text-muted-foreground">
+                    {{ expirationModeLabel(session) }}
+                  </div>
                 </div>
               </TableCell>
 

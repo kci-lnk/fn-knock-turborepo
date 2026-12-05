@@ -163,7 +163,7 @@ pub(super) async fn create_oidc_session_response(
     let domain = resolve_cookie_domain(config, headers);
     let mut cookies = vec![cookies::session_cookie(
         &created.session_id,
-        created.ttl_seconds,
+        created.cookie_max_age_seconds,
         domain.as_deref(),
     )];
     if let Some(flow_clear_cookie) = flow_clear_cookie {

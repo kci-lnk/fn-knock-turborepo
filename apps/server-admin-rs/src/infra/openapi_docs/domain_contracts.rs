@@ -81,6 +81,11 @@ struct AuthModePreviewData {
 struct AuthCredentialSettingsData {
     session_ttl_seconds: i64,
     remember_me_ttl_seconds: i64,
+    session_expiration_mode: String,
+    session_idle_ttl_seconds: i64,
+    session_max_ttl_seconds: i64,
+    remember_me_idle_ttl_seconds: i64,
+    remember_me_max_ttl_seconds: i64,
     post_login_ip_grant_mode: String,
     post_login_ip_grant_ttl_seconds: Option<i64>,
     session_ip_mobility_enabled: bool,
@@ -92,6 +97,11 @@ struct AuthCredentialSettingsData {
 struct AuthCredentialSettingsUpdateData {
     session_ttl_seconds: Option<i64>,
     remember_me_ttl_seconds: Option<i64>,
+    session_expiration_mode: Option<String>,
+    session_idle_ttl_seconds: Option<i64>,
+    session_max_ttl_seconds: Option<i64>,
+    remember_me_idle_ttl_seconds: Option<i64>,
+    remember_me_max_ttl_seconds: Option<i64>,
     post_login_ip_grant_mode: Option<String>,
     post_login_ip_grant_ttl_seconds: Option<i64>,
     session_ip_mobility_enabled: Option<bool>,
@@ -371,10 +381,19 @@ struct SessionRecordData {
     user_agent: Option<String>,
     login_time: Option<String>,
     expires_at: Option<String>,
+    sliding_expiration: Option<SlidingSessionExpirationData>,
     ip_location: Option<String>,
     mobility: Option<SessionMobilitySummaryData>,
     fnos_attachments: Option<Vec<SessionAttachmentData>>,
     trim_media_attachments: Option<Vec<SessionAttachmentData>>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+struct SlidingSessionExpirationData {
+    idle_seconds: i64,
+    absolute_expires_at: String,
+    stream_follows_session: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -617,6 +636,7 @@ struct BackupImportResultData {
     HostMappingGroupData,
     HostMappingCatalogData,
     SessionRecordData,
+    SlidingSessionExpirationData,
     SessionMobilitySummaryData,
     SessionMobilityEventData,
     SessionMobilityDetailsData,
@@ -1424,6 +1444,17 @@ pub(super) fn components() -> Map<String, Value> {
         "post_login_ip_grant_mode",
         &["disabled", "custom", "follow_session"],
     );
+    for schema in [
+        "AuthCredentialSettingsData",
+        "AuthCredentialSettingsUpdateData",
+    ] {
+        set_property_enum(
+            &mut schemas,
+            schema,
+            "session_expiration_mode",
+            &["sliding", "fixed"],
+        );
+    }
     set_property_enum(
         &mut schemas,
         "TotpSubdomainAccessData",

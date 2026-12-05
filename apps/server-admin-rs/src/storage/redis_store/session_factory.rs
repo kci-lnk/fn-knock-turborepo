@@ -20,6 +20,8 @@ pub fn new_login_session(
         post_login_ip_grant_mode: None,
         post_login_ip_grant_record_id: None,
         stream_access_expires_at: None,
+        sliding_expiration: None,
+        browser_cookie_refreshed_at_ms: None,
         comment: None,
         ip: ip.to_string(),
         user_agent: user_agent.to_string(),

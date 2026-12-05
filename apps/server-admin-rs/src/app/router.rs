@@ -1144,7 +1144,7 @@ mod tests {
             }
         }
 
-        assert_eq!(checked, 470, "all OpenAPI operations should be probed");
+        assert_eq!(checked, 475, "all OpenAPI operations should be probed");
     }
 
     #[tokio::test]

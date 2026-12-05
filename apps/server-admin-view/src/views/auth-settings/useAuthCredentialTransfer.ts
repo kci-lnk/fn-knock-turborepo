@@ -5,7 +5,7 @@ import {
 } from "@admin-shared/composables/useAsyncAction";
 import { downloadBlob } from "@admin-shared/utils/downloadBlob";
 import { toast } from "@admin-shared/utils/toast";
-import { ConfigAPI } from "@/lib/api/config";
+import { configAuthApi } from "@/lib/api/config-auth-api";
 import type {
   AuthAccount,
   AuthLoginMode,
@@ -112,7 +112,7 @@ export function useAuthCredentialTransfer({
 
   async function handleExportCredentials() {
     await runExportCredentials(async () => {
-      const blob = await ConfigAPI.downloadTOTPCredentials();
+      const blob = await configAuthApi.downloadTOTPCredentials();
       downloadBlob(blob, buildCredentialExportFilename());
       showExportDialog.value = false;
       toast.success(translate("admin.authSettings.exportCredentialsStarted"));
@@ -217,7 +217,7 @@ export function useAuthCredentialTransfer({
     }
 
     await runImportCredentials(async () => {
-      const summary = await ConfigAPI.importTOTPCredentials(payload);
+      const summary = await configAuthApi.importTOTPCredentials(payload);
       showImportDialog.value = false;
       resetPendingCredentialImport();
       await refreshStatus();

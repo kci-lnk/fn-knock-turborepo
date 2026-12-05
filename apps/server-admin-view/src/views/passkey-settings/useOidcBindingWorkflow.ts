@@ -6,7 +6,7 @@ import {
   useAsyncAction,
 } from "@admin-shared/composables/useAsyncAction";
 import { toast } from "@admin-shared/utils/toast";
-import { ConfigAPI } from "@/lib/api/config";
+import { configAuthApi } from "@/lib/api/config-auth-api";
 import type {
   LdapBinding,
   LdapProviderView,
@@ -66,10 +66,10 @@ export const useOidcBindingWorkflow = (options: {
       ldapBindingList,
       ldapProviderList,
     ] = await Promise.all([
-      ConfigAPI.getOIDCBindings(options.totpId),
-      ConfigAPI.getOIDCProviders(),
-      ConfigAPI.getLdapBindings(options.totpId),
-      ConfigAPI.getLdapProviders(),
+      configAuthApi.getOIDCBindings(options.totpId),
+      configAuthApi.getOIDCProviders(),
+      configAuthApi.getLdapBindings(options.totpId),
+      configAuthApi.getLdapProviders(),
     ]);
     oidcBindings.value = [
       ...oidcBindingList.map((binding) => ({
@@ -110,8 +110,8 @@ export const useOidcBindingWorkflow = (options: {
     isOidcBindingsRefreshing.value = true;
     try {
       const [nextOidcBindings, nextLdapBindings] = await Promise.all([
-        ConfigAPI.getOIDCBindings(options.totpId),
-        ConfigAPI.getLdapBindings(options.totpId),
+        configAuthApi.getOIDCBindings(options.totpId),
+        configAuthApi.getLdapBindings(options.totpId),
       ]);
       const nextBindings: ExternalBinding[] = [
         ...nextOidcBindings.map((binding) => ({
@@ -201,11 +201,11 @@ export const useOidcBindingWorkflow = (options: {
         throw new Error(t("admin.passkeySettings.selectProvider"));
       }
       const result = await (provider.kind === "ldap"
-        ? ConfigAPI.createLdapInvite({
+        ? configAuthApi.createLdapInvite({
             totp_id: options.totpId,
             provider_id: inviteProviderId.value,
           })
-        : ConfigAPI.createOIDCInvite({
+        : configAuthApi.createOIDCInvite({
             totp_id: options.totpId,
             provider_id: inviteProviderId.value,
           }));
@@ -245,9 +245,9 @@ export const useOidcBindingWorkflow = (options: {
     await runDeleteBinding(async () => {
       const binding = oidcBindings.value.find((item) => item.id === bindingId);
       if (binding?.protocol === "ldap") {
-        await ConfigAPI.deleteLdapBinding(bindingId);
+        await configAuthApi.deleteLdapBinding(bindingId);
       } else {
-        await ConfigAPI.deleteOIDCBinding(bindingId);
+        await configAuthApi.deleteOIDCBinding(bindingId);
       }
       await loadOidcData();
       toast.success(t("admin.passkeySettings.oidcDeleted"));

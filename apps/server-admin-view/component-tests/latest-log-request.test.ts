@@ -17,16 +17,9 @@ const routerState = vi.hoisted(() => ({
   route: { query: {} as Record<string, unknown> },
 }));
 
-vi.mock("../src/lib/api/config", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/lib/api/config")>();
-  return {
-    ...actual,
-    ConfigAPI: {
-      ...actual.ConfigAPI,
-      getTOTPStatus: api.getTotpStatus,
-    },
-  };
-});
+vi.mock("../src/lib/api/config-auth-api", () => ({
+  configAuthApi: { getTOTPStatus: api.getTotpStatus },
+}));
 
 vi.mock("../src/lib/api/gateway", async (importOriginal) => {
   const actual =

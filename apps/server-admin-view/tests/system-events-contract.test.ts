@@ -114,16 +114,16 @@ describe("system event and login backoff API contract", () => {
   it("derives frontend event and backoff types and requests", () => {
     const types = readSource("../src/types/system-events.ts");
     const eventApi = readSource("../src/lib/api/events.ts");
-    const configApi = readSource("../src/lib/api/config.ts");
+    const backoffApi = readSource("../src/lib/api/backoff.ts");
 
     assert.match(types, /SystemEventSchemas\["SystemEventData"\]/u);
     assert.doesNotMatch(types, /export interface SystemEventRecord/u);
     assert.match(eventApi, /operations as ApiContractOperations/u);
     assert.match(eventApi, /satisfies GetEventsQuery/u);
     assert.match(eventApi, /satisfies DeleteEventsBody/u);
-    assert.match(configApi, /\["LoginBackoffData"\]/u);
-    assert.match(configApi, /satisfies BackoffStatusQuery/u);
-    assert.match(configApi, /satisfies BackoffResetBody/u);
-    assert.doesNotMatch(configApi, /export type BackoffItem = \{/u);
+    assert.match(backoffApi, /\["LoginBackoffData"\]/u);
+    assert.match(backoffApi, /satisfies BackoffStatusQuery/u);
+    assert.match(backoffApi, /satisfies BackoffResetBody/u);
+    assert.doesNotMatch(backoffApi, /export type BackoffItem = \{/u);
   });
 });

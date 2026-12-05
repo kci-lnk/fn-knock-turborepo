@@ -47,7 +47,12 @@ const isLayoutInteractionHelper = createChunkMatcher([
 // sidebar and the settings routes.
 const isConfigChunk = createChunkMatcher([
   "apps/server-admin-view/src/store/config.ts",
-  "apps/server-admin-view/src/lib/api/config",
+  "apps/server-admin-view/src/lib/api/config.ts",
+  "apps/server-admin-view/src/lib/api/config-core-api.ts",
+  "apps/server-admin-view/src/lib/api/config-host-mapping-static-api.ts",
+  "apps/server-admin-view/src/lib/api/config-proxy-api.ts",
+  "apps/server-admin-view/src/lib/api/config-revisions.ts",
+  "apps/server-admin-view/src/lib/api/config-stream-api.ts",
 ]);
 
 // These modules already participate in the first dashboard render. Group them
@@ -155,7 +160,7 @@ export default defineConfig({
   },
   build: {
     minify: "terser",
-    terserOptions: { compress: { passes: 2 } },
+    terserOptions: { compress: { ecma: 2022, passes: 2 } },
     manifest: true,
     target: "chrome109",
     cssMinify: "esbuild",

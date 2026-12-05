@@ -237,19 +237,18 @@ describe("firewall, route sync, and maintenance API contract", () => {
   });
 
   it("derives frontend mutation requests and responses from generated types", () => {
-    const configApi =
-      readSource("../src/lib/api/config.ts") +
-      readSource("../src/lib/api/config-core-api.ts");
+    const configApi = readSource("../src/lib/api/config-core-api.ts");
+    const maintenanceApi = readSource("../src/lib/api/maintenance.ts");
     const systemApi = readSource("../src/lib/api/system.ts");
     const mappingActions = readSource(
       "../src/views/subdomain-proxy/useSubdomainMappingListActions.ts",
     );
 
     assert.match(systemApi, /\["FirewallResetBodyData"\]/u);
-    assert.match(configApi, /\["MaintenanceClearData"\]/u);
+    assert.match(maintenanceApi, /\["MaintenanceClearData"\]/u);
     assert.match(configApi, /post_api_admin_sync_routes/u);
     assert.match(systemApi, /satisfies FirewallResetBody/u);
-    assert.match(configApi, /satisfies MaintenanceClearBody/u);
+    assert.match(maintenanceApi, /satisfies MaintenanceClearBody/u);
     assert.match(mappingActions, /post_api_admin_sync_routes/u);
   });
 });

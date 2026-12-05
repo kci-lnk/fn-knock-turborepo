@@ -5,7 +5,7 @@ import {
   extractErrorMessage,
   useAsyncAction,
 } from "@admin-shared/composables/useAsyncAction";
-import { MaintenanceAPI } from "@/lib/api/config";
+import { MaintenanceAPI } from "@/lib/api/maintenance";
 
 export const useMaintenanceClearData = () => {
   const { t } = useI18n();

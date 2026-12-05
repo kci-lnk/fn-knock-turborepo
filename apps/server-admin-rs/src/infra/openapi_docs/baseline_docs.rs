@@ -565,6 +565,7 @@ fn segment_label(segment: &str) -> String {
         "clock" => "系统时钟".to_string(),
         "cloudflared" => "Cloudflare 组件".to_string(),
         "comment" => "备注".to_string(),
+        "commands" => "文件操作".to_string(),
         "confirm" => "确认信息".to_string(),
         "config" => "配置".to_string(),
         "custom" => "自定义规则文件".to_string(),

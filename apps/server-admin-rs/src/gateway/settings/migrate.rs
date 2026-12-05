@@ -382,10 +382,10 @@ fn migrate_advanced_auth_policy_references(mapping: &mut Value, policies: &mut M
                 {
                     condition.insert("unresolved_policy_id".to_string(), id);
                 }
-                if !condition
+                if condition
                     .get("cidrs")
                     .and_then(Value::as_array)
-                    .is_some_and(|cidrs| !cidrs.is_empty())
+                    .is_none_or(|cidrs| cidrs.is_empty())
                     && let Some(cidrs) = condition.remove("unresolved_cidrs")
                 {
                     condition.insert("cidrs".to_string(), cidrs);
@@ -396,10 +396,10 @@ fn migrate_advanced_auth_policy_references(mapping: &mut Value, policies: &mut M
             }
         };
         if condition.get("target").and_then(Value::as_str) == Some("source_ip")
-            && !condition
+            && condition
                 .get("values")
                 .and_then(Value::as_array)
-                .is_some_and(|values| !values.is_empty())
+                .is_none_or(|values| values.is_empty())
             && let Some(cidrs) = stored_auth_cidrs(condition)
         {
             condition.insert("values".to_string(), Value::Array(cidrs.to_vec()));
@@ -567,13 +567,13 @@ mod tests {
             .route_service("/fnknock.v1.GatewayControlService/SetHostRules", echo);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
+        let server = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
             tonic::transport::Server::builder()
                 .add_routes(routes.into())
                 .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
                 .await
                 .unwrap();
-        });
+        }));
         let (_directory, state) = migration_test_state(format!("http://{address}")).await;
         let source_ip = compile_ip_set(["203.0.113.0/24"]).unwrap();
         let source_region = compile_ip_set(["198.51.100.0/24"]).unwrap();
@@ -675,6 +675,7 @@ mod tests {
         migrate_visibility_policies_on_boot(&state).await.unwrap();
         assert_eq!(state.storage.store.get_config().await.unwrap(), repaired);
         server.abort();
+        let _ = server.await;
     }
 
     #[test]

@@ -30,8 +30,8 @@ describe("unified external login management", () => {
     assert.match(ldapCard, /useLdapProviderManagement/);
     assert.match(ldapCard, /LDAPProviderEditorDialog/);
     assert.match(ldapCard, /LDAPTestCredentialsDialog/);
-    assert.match(ldapManagement, /ConfigAPI\.getLdapProviders/);
-    assert.match(ldapManagement, /ConfigAPI\.testLdapProvider/);
+    assert.match(ldapManagement, /configAuthApi\.getLdapProviders/);
+    assert.match(ldapManagement, /configAuthApi\.testLdapProvider/);
     assert.match(ldapCredentials, /testCredentialsDescription/);
     assert.match(ldapManagement, /password:\s*testPassword\.value/);
     assert.match(ldapManagement, /form\.serviceBindPassword = ""/);
@@ -48,12 +48,12 @@ describe("unified external login management", () => {
     const workflow = readSource(
       "../src/views/passkey-settings/useOidcBindingWorkflow.ts",
     );
-    assert.match(workflow, /ConfigAPI\.getOIDCBindings/);
-    assert.match(workflow, /ConfigAPI\.getLdapBindings/);
+    assert.match(workflow, /configAuthApi\.getOIDCBindings/);
+    assert.match(workflow, /configAuthApi\.getLdapBindings/);
     assert.match(workflow, /provider\.kind === "ldap"/);
-    assert.match(workflow, /ConfigAPI\.createLdapInvite/);
+    assert.match(workflow, /configAuthApi\.createLdapInvite/);
     assert.match(workflow, /binding\?\.protocol === "ldap"/);
-    assert.match(workflow, /ConfigAPI\.deleteLdapBinding/);
+    assert.match(workflow, /configAuthApi\.deleteLdapBinding/);
     assert.match(inviteDialog, /\{\{ provider\.name \}\}/);
     assert.doesNotMatch(inviteDialog, /provider\.kind\.toUpperCase/);
   });

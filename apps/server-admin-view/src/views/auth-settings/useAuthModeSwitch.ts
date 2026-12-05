@@ -4,7 +4,7 @@ import {
   extractErrorMessage,
   useAsyncAction,
 } from "@admin-shared/composables/useAsyncAction";
-import { ConfigAPI } from "@/lib/api/config";
+import { configAuthApi } from "@/lib/api/config-auth-api";
 import type {
   AuthLoginMode,
   AuthLoginModePreview,
@@ -57,7 +57,7 @@ export function useAuthModeSwitch({
 
   const refreshAuthModePreview = async () => {
     await runPreviewAuthMode(async () => {
-      authModePreview.value = await ConfigAPI.previewAuthLoginMode(
+      authModePreview.value = await configAuthApi.previewAuthLoginMode(
         targetAuthLoginMode.value,
       );
     });
@@ -72,7 +72,7 @@ export function useAuthModeSwitch({
 
   const handleSwitchAuthMode = async () => {
     await runSwitchAuthMode(async () => {
-      authModeStatus.value = await ConfigAPI.switchAuthLoginMode(
+      authModeStatus.value = await configAuthApi.switchAuthLoginMode(
         targetAuthLoginMode.value,
       );
       showAuthModeSwitchDialog.value = false;

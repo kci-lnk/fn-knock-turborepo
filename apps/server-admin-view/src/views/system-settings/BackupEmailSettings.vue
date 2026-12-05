@@ -14,7 +14,7 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
-import { MaintenanceAPI } from "@/lib/api/config";
+import { MaintenanceAPI } from "@/lib/api/maintenance";
 import { isBackupEmailValid, type BackupEmailForm } from "@/lib/backup-email";
 const model = defineModel<BackupEmailForm>({ required: true });
 defineProps<{ disabled: boolean }>();

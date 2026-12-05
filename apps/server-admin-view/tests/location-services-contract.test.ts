@@ -98,7 +98,7 @@ describe("CIDR and IP location API contract", () => {
     const cidrTypes = readSource("../src/types/cidr.ts");
     const types = readSource("../src/types/core.ts");
     const gatewayApi = readSource("../src/lib/api/gateway.ts");
-    const configApi = readSource("../src/lib/api/config.ts");
+    const configApi = readSource("../src/lib/api/settings.ts");
     const settings = readSource(
       "../src/views/system-settings/ip-location/useIpLocationSettings.ts",
     );

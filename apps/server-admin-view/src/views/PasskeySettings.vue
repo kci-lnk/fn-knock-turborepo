@@ -242,7 +242,7 @@ import {
   useAsyncAction,
 } from "@admin-shared/composables/useAsyncAction";
 import { toast } from "@admin-shared/utils/toast";
-import { ConfigAPI } from "@/lib/api/config";
+import { configAuthApi } from "@/lib/api/config-auth-api";
 import type { PasskeyCredential } from "../types";
 import OidcInviteDialog from "./passkey-settings/OidcInviteDialog.vue";
 import { useOidcBindingWorkflow } from "./passkey-settings/useOidcBindingWorkflow";
@@ -311,8 +311,8 @@ async function fetchCredentials() {
   await runLoad(async () => {
     totpName.value = "";
     const [passkeysRes, statusRes] = await Promise.all([
-      ConfigAPI.getPasskeys(totpId),
-      ConfigAPI.getTOTPStatus().catch(() => null),
+      configAuthApi.getPasskeys(totpId),
+      configAuthApi.getTOTPStatus().catch(() => null),
       loadOidcData(),
     ]);
     passkeys.value = passkeysRes;
@@ -333,7 +333,7 @@ function formatId(id: string) {
 async function handleDeletePasskey(passkeyId: string) {
   errorMessage.value = "";
   await runDelete(async () => {
-    await ConfigAPI.deletePasskey(passkeyId);
+    await configAuthApi.deletePasskey(passkeyId);
     await fetchCredentials();
     toast.success(t("admin.passkeySettings.passkeyDeleted"));
   });

@@ -9,7 +9,7 @@ import { useDelayedLoading } from "@admin-shared/composables/useDelayedLoading";
 import {
   IpLocationSettingsAPI,
   type IpLocationApiConfig,
-} from "@/lib/api/config";
+} from "@/lib/api/settings";
 import {
   buildIpLocationSettingsPayload,
   DEFAULT_CUSTOM_CIDR_URL,

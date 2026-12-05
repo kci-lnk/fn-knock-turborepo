@@ -5,6 +5,7 @@ import {
   useAsyncAction,
 } from "@admin-shared/composables/useAsyncAction";
 import { useDelayedLoading } from "@admin-shared/composables/useDelayedLoading";
+import { configAuthApi } from "@/lib/api/config-auth-api";
 import { ConfigAPI } from "@/lib/api/config";
 import type {
   AuthAccount,
@@ -59,7 +60,7 @@ export function useAuthSettingsResource({
   const fetchStatus = async () => {
     await runLoadStatus(async () => {
       const [res, mappings, streams, modeStatus, accounts] = await Promise.all([
-        ConfigAPI.getTOTPStatus(),
+        configAuthApi.getTOTPStatus(),
         ConfigAPI.getHostMappings()
           .then((snapshot) => snapshot.mappings)
           .catch((error) => {
@@ -70,8 +71,8 @@ export function useAuthSettingsResource({
           console.error("Failed to get stream mappings:", error);
           return [] as StreamMapping[];
         }),
-        ConfigAPI.getAuthLoginMode(),
-        ConfigAPI.getAuthAccounts().catch((error) => {
+        configAuthApi.getAuthLoginMode(),
+        configAuthApi.getAuthAccounts().catch((error) => {
           console.error("Failed to get auth accounts:", error);
           return [] as AuthAccount[];
         }),
@@ -86,7 +87,7 @@ export function useAuthSettingsResource({
   };
 
   const saveComment = async (id: string, newText: string) => {
-    await runSaveComment(() => ConfigAPI.updateTOTPComment(id, newText), {
+    await runSaveComment(() => configAuthApi.updateTOTPComment(id, newText), {
       onSuccess: () => {
         const target = credentials.value.find((item) => item.id === id);
         if (target) target.comment = newText;
@@ -105,7 +106,7 @@ export function useAuthSettingsResource({
 
   const handleDelete = async (totpId: string) => {
     await runDeleteCredential(async () => {
-      await ConfigAPI.deleteTOTP(totpId);
+      await configAuthApi.deleteTOTP(totpId);
       await fetchStatus();
       toast.success(translate("admin.authSettings.tokenDeleted"));
     });
@@ -113,7 +114,7 @@ export function useAuthSettingsResource({
 
   const handleDeleteAccount = async (accountId: string) => {
     await runDeleteCredential(async () => {
-      await ConfigAPI.deleteAuthAccount(accountId);
+      await configAuthApi.deleteAuthAccount(accountId);
       await fetchStatus();
       toast.success(translate("admin.authSettings.accountDeleted"));
     });

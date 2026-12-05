@@ -1,7 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MaintenanceAPI } from "../src/lib/api/config";
+import { MaintenanceAPI } from "../src/lib/api/maintenance";
 import BackupEmailPage from "../src/views/system-settings/BackupEmailPage.vue";
 import { Select } from "@/components/ui/select";
 import AutomaticBackupSettings from "../src/views/system-settings/AutomaticBackupSettings.vue";

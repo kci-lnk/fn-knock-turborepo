@@ -14,8 +14,8 @@ const api = vi.hoisted(() => ({
   credentials: vi.fn(),
   deleteDate: vi.fn(),
 }));
-vi.mock("../src/lib/api/config", () => ({
-  ConfigAPI: { getTOTPStatus: api.credentials },
+vi.mock("../src/lib/api/config-auth-api", () => ({
+  configAuthApi: { getTOTPStatus: api.credentials },
 }));
 vi.mock("../src/lib/api/gateway", () => ({
   GatewayLogsAPI: {

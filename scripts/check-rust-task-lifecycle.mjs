@@ -3,7 +3,7 @@ import path from "node:path";
 import process from "node:process";
 
 const sourceRoot = path.resolve("apps/server-admin-rs/src");
-const maxDirectSpawnCallSites = 143;
+const maxDirectSpawnCallSites = 147;
 
 // Direct spawns are limited to explicitly audited owners, request-scoped
 // fan-out, subprocess pipe/wait tasks, platform entry points, and tests.
@@ -35,6 +35,8 @@ const auditedBudgets = new Map(
     "discovery/scan_assets/tests.rs": 6,
     "gateway/proxy_config.rs": 1,
     "gateway/proxy_config/tests.rs": 8,
+    // Test-only gRPC fixture is aborted and joined, with abort-on-drop on panic.
+    "gateway/settings/migrate.rs": 1,
     "infra/background_tasks.rs": 1,
     // Test-only SMTP fixture; bounded by a timeout and awaited by every caller.
     "infra/mail.rs": 1,
@@ -70,6 +72,10 @@ const auditedBudgets = new Map(
     "storage/redis_store/tests/support.rs": 1,
     // Includes cancelled archive/HTTP callers, each aborted and awaited before releasing its worker.
     "system/maintenance/tests.rs": 5,
+    // File mutations are joined on normal completion and cancelled by the
+    // request guard on disconnect so they can finish cleaning up staging files.
+    // The download producer stops when the response closes or access is revoked.
+    "system/terminal/files/http.rs": 3,
     // One session owner retained by TerminalRuntime and joined on terminate/shutdown,
     // one initialization progress bridge returned to and awaited by that owner, and
     // one test-only actor retained by the same runtime task registry, and one

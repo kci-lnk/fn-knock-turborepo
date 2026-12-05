@@ -5,7 +5,7 @@ import {
   extractErrorMessage,
   useAsyncAction,
 } from "@admin-shared/composables/useAsyncAction";
-import { ConfigAPI } from "@/lib/api/config";
+import { configAuthApi } from "@/lib/api/config-auth-api";
 import type { AuthAccount, TOTPSubdomainAccess } from "@/types";
 
 export const useAuthAccountWorkflow = ({
@@ -166,7 +166,7 @@ export const useAuthAccountWorkflow = ({
       return;
     }
     await runSaveAuthAccount(async () => {
-      const updated = await ConfigAPI.updateAuthAccount(account.id, {
+      const updated = await configAuthApi.updateAuthAccount(account.id, {
         username,
       });
       replaceAuthAccount(updated);
@@ -181,7 +181,7 @@ export const useAuthAccountWorkflow = ({
   const saveAccountUsername = async (account: AuthAccount, value: string) => {
     const username = value.trim();
     try {
-      const updated = await ConfigAPI.updateAuthAccount(account.id, {
+      const updated = await configAuthApi.updateAuthAccount(account.id, {
         username,
       });
       replaceAuthAccount(updated);
@@ -243,14 +243,14 @@ export const useAuthAccountWorkflow = ({
       let updated: AuthAccount | null = null;
       const wasCreating = isCreatingAuthAccount.value;
       if (isCreatingAuthAccount.value) {
-        updated = await ConfigAPI.createAuthAccount({ username, password });
+        updated = await configAuthApi.createAuthAccount({ username, password });
       } else if (isAccountPasswordSetupMode.value && account) {
-        updated = await ConfigAPI.setupAuthAccount(account.id, {
+        updated = await configAuthApi.setupAuthAccount(account.id, {
           username,
           password,
         });
       } else if (account) {
-        updated = await ConfigAPI.setAuthAccountPassword(account.id, password);
+        updated = await configAuthApi.setAuthAccountPassword(account.id, password);
       }
       if (!updated) return;
 

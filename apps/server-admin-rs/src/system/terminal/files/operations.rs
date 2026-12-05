@@ -154,19 +154,18 @@ async fn apply(
             .rename(&payload, &target)
             .await
             .map_err(file_error)?;
-        if let Some(snapshot) = snapshot {
-            if let Err(error) = remove_tree_checked(backend, &source, cancel, Some(&snapshot)).await
-            {
-                let code = if error.code == TerminalErrorCode::FileOutcomeUnknown {
-                    TerminalErrorCode::FileOutcomeUnknown
-                } else {
-                    TerminalErrorCode::FileSourceNotRemoved
-                };
-                return Err(TerminalError::new(
-                    code,
-                    "the destination was copied; verify the source before retrying",
-                ));
-            }
+        if let Some(snapshot) = snapshot
+            && let Err(error) = remove_tree_checked(backend, &source, cancel, Some(&snapshot)).await
+        {
+            let code = if error.code == TerminalErrorCode::FileOutcomeUnknown {
+                TerminalErrorCode::FileOutcomeUnknown
+            } else {
+                TerminalErrorCode::FileSourceNotRemoved
+            };
+            return Err(TerminalError::new(
+                code,
+                "the destination was copied; verify the source before retrying",
+            ));
         }
         Ok(())
     }

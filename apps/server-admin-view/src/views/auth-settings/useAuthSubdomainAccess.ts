@@ -5,7 +5,7 @@ import {
 } from "@admin-shared/composables/useAsyncAction";
 import { toast } from "@admin-shared/utils/toast";
 import { hostMappingUsesAuth } from "@/lib/host-mapping-auth";
-import { ConfigAPI } from "@/lib/api/config";
+import { configAuthApi } from "@/lib/api/config-auth-api";
 import type {
   AuthAccount,
   HostMapping,
@@ -427,14 +427,14 @@ export function useAuthSubdomainAccess({
     try {
       await runSaveSubdomainAccess(async () => {
         if (editingSubdomainAccessAccount.value) {
-          const updated = await ConfigAPI.updateAuthAccountSubdomainAccess(
+          const updated = await configAuthApi.updateAuthAccountSubdomainAccess(
             target.id,
             subdomainAccess,
           );
           replaceAuthAccount(updated);
         } else {
           const updated = normalizeCredential(
-            await ConfigAPI.updateTOTPSubdomainAccess(
+            await configAuthApi.updateTOTPSubdomainAccess(
               target.id,
               subdomainAccess,
             ),

@@ -16,7 +16,7 @@ import { useDelayedLoading } from "@admin-shared/composables/useDelayedLoading";
 import { toast } from "@admin-shared/utils/toast";
 import { useCursorPagination } from "@/composables/useCursorPagination";
 import { useIpLocationBatch } from "@/composables/useIpLocationBatch";
-import { ConfigAPI } from "@/lib/api/config";
+import { configAuthApi } from "@/lib/api/config-auth-api";
 import { GatewayLogsAPI } from "@/lib/api/gateway";
 import { useConfigStore } from "@/store/config";
 import type { GatewayLogEntry, TOTPCredential } from "@/types";
@@ -153,7 +153,7 @@ export const useGatewayRequestLogsResource = () => {
 
   const fetchCredentialOptions = async () => {
     try {
-      const data = await ConfigAPI.getTOTPStatus();
+      const data = await configAuthApi.getTOTPStatus();
       if (isDisposed) return;
       credentialOptions.value = data.credentials || [];
     } catch {

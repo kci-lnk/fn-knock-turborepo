@@ -9,7 +9,7 @@ import {
 import { useI18n } from "vue-i18n";
 import { toast } from "@admin-shared/utils/toast";
 import { extractErrorMessage } from "@admin-shared/composables/useAsyncAction";
-import { MaintenanceAPI } from "@/lib/api/config";
+import { MaintenanceAPI } from "@/lib/api/maintenance";
 import {
   AUTOMATIC_BACKUP_INTERVAL_RANGE,
   AUTOMATIC_BACKUP_RESULT_POLL_LIMIT,

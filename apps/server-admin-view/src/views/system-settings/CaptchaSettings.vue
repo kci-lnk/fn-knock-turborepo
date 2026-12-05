@@ -25,7 +25,7 @@ import {
   useAsyncAction,
 } from "@admin-shared/composables/useAsyncAction";
 import { useDelayedLoading } from "@admin-shared/composables/useDelayedLoading";
-import { CaptchaAPI } from "@/lib/api/config";
+import { CaptchaAPI } from "@/lib/api/settings";
 import { isPowDifficultyValid } from "../../lib/captcha-settings";
 import type { CaptchaSettings as CaptchaSettingsModel } from "@frontend-core/captcha/types";
 import PowCaptchaSettingsFields from "./captcha/PowCaptchaSettingsFields.vue";

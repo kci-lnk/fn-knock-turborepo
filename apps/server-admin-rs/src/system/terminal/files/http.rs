@@ -272,15 +272,16 @@ fn download_response(
             let chunk = match read {
                 Ok(0) => return,
                 Ok(size) => Ok(Bytes::copy_from_slice(&buffer[..size])),
-                Err(error) => {
-                    let _ = sender.send(Err(error)).await;
-                    return;
-                }
+                Err(error) => Err(error),
             };
+            let failed = chunk.is_err();
             tokio::select! {
                 biased;
                 _ = files.cancel.cancelled() => return,
                 result = sender.send(chunk) => if result.is_err() { return; },
+            }
+            if failed {
+                return;
             }
         }
     });

@@ -1,7 +1,7 @@
 import { ref, type Ref } from "vue";
 import { extractErrorMessage } from "@admin-shared/composables/useAsyncAction";
 import { toast } from "@admin-shared/utils/toast";
-import { ConfigAPI } from "@/lib/api/config";
+import { configAuthApi } from "@/lib/api/config-auth-api";
 import type { AuthAccount, TOTPCredential, TOTPAccessScope } from "../../types";
 
 const DOCKER_ADMIN_PANEL_ACCESS_SCOPE: TOTPAccessScope = "docker_admin_panel";
@@ -80,7 +80,7 @@ export function useDockerAdminAccessScopes({
     setAccessScopeUpdating(totp.id, true);
 
     try {
-      const updated = await ConfigAPI.updateTOTPAccessScopes(
+      const updated = await configAuthApi.updateTOTPAccessScopes(
         totp.id,
         nextScopes,
       );
@@ -106,7 +106,7 @@ export function useDockerAdminAccessScopes({
     setAccessScopeUpdating(account.id, true);
 
     try {
-      const updated = await ConfigAPI.updateAuthAccountAccessScopes(
+      const updated = await configAuthApi.updateAuthAccountAccessScopes(
         account.id,
         nextScopes,
       );

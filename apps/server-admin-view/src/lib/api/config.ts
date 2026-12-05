@@ -2,40 +2,20 @@ import type {
   components as ApiContractComponents,
   operations as ApiContractOperations,
 } from "@fn-knock/api-contract";
-import type {
-  AutomaticBackupDetails,
-  AutomaticBackupFilesPayload,
-  BackupDirectoryFilesPayload,
-  FnKnockBackupExportToDirectoryResult,
-  FnKnockBackupImportArchiveRequest,
-  FnKnockBackupImportResult,
-} from "../../types";
 import { apiClient } from "./client";
-import { configAuthApi } from "./config-auth-api";
 import { configCoreApi } from "./config-core-api";
 import { configHostMappingStaticApi } from "./config-host-mapping-static-api";
 import { configProxyApi } from "./config-proxy-api";
-import { configSslLanApi } from "./config-ssl-lan-api";
 import {
   configStreamApi,
   STREAM_MAPPING_LEGACY_REPAIR_REQUIRED_CODE,
 } from "./config-stream-api";
 
-type CaptchaSettings = ApiContractComponents["schemas"]["CaptchaSettingsData"];
-type CaptchaSettingsUpdate =
-  ApiContractComponents["schemas"]["CaptchaSettingsUpdateData"];
-type MaintenanceClearBody =
-  ApiContractComponents["schemas"]["MaintenanceClearBodyData"];
-type MaintenanceClearResult =
-  ApiContractComponents["schemas"]["MaintenanceClearData"];
-
 export const ConfigAPI = {
   ...configCoreApi,
   ...configHostMappingStaticApi,
   ...configProxyApi,
-  ...configSslLanApi,
   ...configStreamApi,
-  ...configAuthApi,
 };
 
 export { STREAM_MAPPING_LEGACY_REPAIR_REQUIRED_CODE };
@@ -126,73 +106,6 @@ export type {
   UrlMetadataPreview,
 } from "../../types";
 
-export const MaintenanceAPI = {
-  async getAutomaticBackupDetails(): Promise<AutomaticBackupDetails> {
-    const res = await apiClient.get("/maintenance/backup/automatic");
-    return res.data.data;
-  },
-  async updateAutomaticBackupConfig(
-    payload: ApiContractComponents["schemas"]["UpdateAutomaticBackupBody"],
-  ): Promise<AutomaticBackupDetails> {
-    const res = await apiClient.put("/maintenance/backup/automatic", payload);
-    return res.data.data;
-  },
-  async testBackupEmail(
-    payload: import("../backup-email").BackupEmailForm,
-  ): Promise<void> {
-    const { backupEmailPayload } = await import("../backup-email");
-    await apiClient.post(
-      "/maintenance/backup/automatic/email/test",
-      backupEmailPayload(payload),
-    );
-  },
-  async getAutomaticBackupFiles(): Promise<AutomaticBackupFilesPayload> {
-    const res = await apiClient.get("/maintenance/backup/automatic/files");
-    return res.data.data;
-  },
-  async downloadBackup(): Promise<Blob> {
-    const res = await apiClient.get("/maintenance/backup/export", {
-      responseType: "blob",
-    });
-    return res.data;
-  },
-  async getBackupDirectoryFiles(): Promise<BackupDirectoryFilesPayload> {
-    const res = await apiClient.get("/maintenance/backup/files");
-    return res.data.data;
-  },
-  async exportBackupToFnos(): Promise<FnKnockBackupExportToDirectoryResult> {
-    const res = await apiClient.post("/maintenance/backup/export/fnos");
-    return res.data.data;
-  },
-  async importBackup(
-    payload: FnKnockBackupImportArchiveRequest,
-  ): Promise<FnKnockBackupImportResult> {
-    const res = await apiClient.post("/maintenance/backup/import", payload);
-    return res.data.data;
-  },
-  async importBackupFromFnos(path: string): Promise<FnKnockBackupImportResult> {
-    const res = await apiClient.post("/maintenance/backup/import/fnos", {
-      path,
-    });
-    return res.data.data;
-  },
-  async importBackupFromAutomatic(
-    path: string,
-  ): Promise<FnKnockBackupImportResult> {
-    const res = await apiClient.post("/maintenance/backup/import/automatic", {
-      path,
-    });
-    return res.data.data;
-  },
-  async clearAllData(confirmation: string): Promise<MaintenanceClearResult> {
-    const body = {
-      confirmation,
-    } satisfies MaintenanceClearBody;
-    const res = await apiClient.post("/maintenance/data/clear", body);
-    return res.data.data;
-  },
-};
-
 export {
   SystemAPI,
   type AccessEntryInfo,
@@ -223,55 +136,6 @@ type UpdateInstallResponse =
 type UpdateConfirmResponse =
   ApiContractOperations["get_api_admin_update_confirm"]["responses"][200]["content"]["application/json"];
 
-export const CaptchaAPI = {
-  async getSettings(): Promise<CaptchaSettings> {
-    const res = await apiClient.get("/config/captcha");
-    return res.data.data;
-  },
-  async updateSettings(
-    payload: CaptchaSettingsUpdate,
-  ): Promise<CaptchaSettings> {
-    const res = await apiClient.post("/config/captcha", payload);
-    return res.data.data;
-  },
-};
-
-export type IpLocationApiConfig =
-  ApiContractComponents["schemas"]["IpLocationApiConfigData"];
-export type IpLocationApiMode = IpLocationApiConfig["ip_lookup_mode"];
-type IpLocationTestUrlBody =
-  ApiContractComponents["schemas"]["IpLocationTestUrlBodyData"];
-type IpLocationTestResponse =
-  ApiContractOperations["post_api_admin_config_ip_location_api_test_ip_lookup"]["responses"][200]["content"]["application/json"];
-type CidrTestResponse =
-  ApiContractOperations["post_api_admin_config_ip_location_api_test_cidr"]["responses"][200]["content"]["application/json"];
-
-export const IpLocationSettingsAPI = {
-  async getSettings(): Promise<IpLocationApiConfig> {
-    const res = await apiClient.get("/config/ip_location_api");
-    return res.data.data;
-  },
-  async updateSettings(
-    payload: IpLocationApiConfig,
-  ): Promise<IpLocationApiConfig> {
-    const res = await apiClient.post("/config/ip_location_api", payload);
-    return res.data.data;
-  },
-  async testIpLookup(url: string): Promise<IpLocationTestResponse> {
-    const body = { url } satisfies IpLocationTestUrlBody;
-    const res = await apiClient.post(
-      "/config/ip_location_api/test-ip-lookup",
-      body,
-    );
-    return res.data;
-  },
-  async testCidr(url: string): Promise<CidrTestResponse> {
-    const body = { url } satisfies IpLocationTestUrlBody;
-    const res = await apiClient.post("/config/ip_location_api/test-cidr", body);
-    return res.data;
-  },
-};
-
 export const UpdateAPI = {
   async getStatus(cacheBust = false): Promise<UpdateStatusPayload> {
     const res = await apiClient.get("/update/status", {
@@ -301,37 +165,5 @@ export const UpdateAPI = {
     const res = await apiClient.get("/update/confirm");
     const payload = res.data as UpdateConfirmResponse;
     return payload.data;
-  },
-};
-
-export type BackoffItem = ApiContractComponents["schemas"]["LoginBackoffData"];
-
-type BackoffListResponse =
-  ApiContractOperations["get_api_admin_backoff_list"]["responses"][200]["content"]["application/json"];
-type BackoffStatusOperation =
-  ApiContractOperations["get_api_admin_backoff_status"];
-type BackoffStatusQuery = BackoffStatusOperation["parameters"]["query"];
-type BackoffStatusResponse =
-  BackoffStatusOperation["responses"][200]["content"]["application/json"];
-type BackoffResetOperation =
-  ApiContractOperations["post_api_admin_backoff_reset"];
-type BackoffResetBody =
-  BackoffResetOperation["requestBody"]["content"]["application/json"];
-
-export const BackoffAPI = {
-  async list(): Promise<BackoffItem[]> {
-    const res = await apiClient.get("/backoff/list");
-    const payload = res.data as BackoffListResponse;
-    return payload.data;
-  },
-  async status(ip: string): Promise<BackoffItem> {
-    const params = { ip } satisfies BackoffStatusQuery;
-    const res = await apiClient.get("/backoff/status", { params });
-    const payload = res.data as BackoffStatusResponse;
-    return payload.data;
-  },
-  async reset(ip: string): Promise<void> {
-    const body = { ip } satisfies BackoffResetBody;
-    await apiClient.post("/backoff/reset", body);
   },
 };

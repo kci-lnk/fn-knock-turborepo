@@ -335,6 +335,7 @@ describe("foundation settings API contract", () => {
     const types = readSource("../src/types/core.ts");
     const configApi =
       readSource("../src/lib/api/config.ts") +
+      readSource("../src/lib/api/settings.ts") +
       readSource("../src/lib/api/config-core-api.ts");
 
     assert.match(types, /\["RunTypeUpdateData"\]\["run_type"\]/u);

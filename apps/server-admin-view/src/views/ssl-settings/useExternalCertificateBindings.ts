@@ -4,6 +4,7 @@ import { extractErrorMessage } from "@admin-shared/composables/useAsyncAction";
 import { copyTextToClipboard } from "@admin-shared/utils/copyTextToClipboard";
 import { toast } from "@admin-shared/utils/toast";
 import { ConfigAPI } from "@/lib/api/config";
+import { configSslLanApi } from "@/lib/api/config-ssl-lan-api";
 import type {
   ExternalCertificateBinding,
   ExternalCertificateBindingCredential,
@@ -177,7 +178,7 @@ export function useExternalCertificateBindings() {
     try {
       const [loadedBindings, loadedLan] = await Promise.all([
         ConfigAPI.getExternalCertificateBindings(),
-        ConfigAPI.getLanCertificateDeployment(),
+        configSslLanApi.getLanCertificateDeployment(),
       ]);
       bindings.value = loadedBindings;
       lanSettings.value = loadedLan;
@@ -221,7 +222,7 @@ export function useExternalCertificateBindings() {
   async function saveLanSettings(enabled: boolean) {
     isSavingLan.value = true;
     try {
-      lanSettings.value = await ConfigAPI.updateLanCertificateDeployment({
+      lanSettings.value = await configSslLanApi.updateLanCertificateDeployment({
         enabled,
         addresses: lanAddressDraft.value
           .split(/\s+/)

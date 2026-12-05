@@ -5,7 +5,7 @@ import {
 } from "@admin-shared/composables/useAsyncAction";
 import { copyTextToClipboard } from "@admin-shared/utils/copyTextToClipboard";
 import { toast } from "@admin-shared/utils/toast";
-import { ConfigAPI } from "@/lib/api/config";
+import { configAuthApi } from "@/lib/api/config-auth-api";
 import type { AuthAccount, TOTPCredential } from "../../types";
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;
@@ -107,7 +107,7 @@ export function useTotpSetupWorkflow({
     newTotpComment.value = "";
     showSetupDialog.value = true;
     await runSetupInit(async () => {
-      setupData.value = await ConfigAPI.setupTOTP();
+      setupData.value = await configAuthApi.setupTOTP();
     });
   }
 
@@ -121,7 +121,7 @@ export function useTotpSetupWorkflow({
     newTotpComment.value = account.username;
     showSetupDialog.value = true;
     await runSetupInit(async () => {
-      setupData.value = await ConfigAPI.setupAuthAccountTOTP(account.id);
+      setupData.value = await configAuthApi.setupAuthAccountTOTP(account.id);
     });
   }
 
@@ -171,7 +171,7 @@ export function useTotpSetupWorkflow({
     await runBindingAction(async () => {
       const account = bindingTotpAccount.value;
       if (account) {
-        const updated = await ConfigAPI.bindAuthAccountTOTP(
+        const updated = await configAuthApi.bindAuthAccountTOTP(
           account.id,
           setup.secret,
           verifyToken.value,
@@ -192,7 +192,7 @@ export function useTotpSetupWorkflow({
       const randomSuffix = Math.random().toString(36).substring(2, 8);
       const randomName =
         translate("admin.authSettings.randomDevicePrefix") + randomSuffix;
-      await ConfigAPI.bindTOTP(setup.secret, verifyToken.value, randomName);
+      await configAuthApi.bindTOTP(setup.secret, verifyToken.value, randomName);
       await refreshStatus();
 
       const newCredential = credentials.value.find(
@@ -231,7 +231,7 @@ export function useTotpSetupWorkflow({
     bindingMode.value = "rename";
     bindErrorMessage.value = "";
     await runBindingAction(async () => {
-      await ConfigAPI.updateTOTPComment(totpId, newTotpComment.value);
+      await configAuthApi.updateTOTPComment(totpId, newTotpComment.value);
       showSetupDialog.value = false;
       await refreshStatus();
       toast.success(translate("admin.authSettings.deviceSaved"));

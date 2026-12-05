@@ -6284,7 +6284,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 提交Web 终端commands
+         * 提交Web 终端文件操作
          * @description 管理 Web 终端运行时能力和交互会话。。`POST /api/admin/terminal/attachments/{id}/files/commands` 用于提交操作或创建、更新服务状态；执行结果以响应中的数据和消息为准。 请求体字段、必填项和可选值请以 Swagger 展开的 schema 为准。 成功响应通常使用标准管理端 JSON 信封，具体 `data` 结构请查看响应 schema。
          */
         post: operations["command"];
@@ -30048,7 +30048,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 「提交Web 终端commands」成功，返回标准管理端 JSON 信封；具体 data 结构请查看响应 schema。 */
+            /** @description 「提交Web 终端文件操作」成功，返回标准管理端 JSON 信封；具体 data 结构请查看响应 schema。 */
             200: {
                 headers: {
                     [name: string]: unknown;

@@ -7,7 +7,7 @@ import {
 } from "@admin-shared/composables/useAsyncAction";
 import { copyTextToClipboard } from "@admin-shared/utils/copyTextToClipboard";
 import { toast } from "@admin-shared/utils/toast";
-import { ConfigAPI } from "@/lib/api/config";
+import { configAuthApi } from "@/lib/api/config-auth-api";
 import type {
   ExternalAuthProviderType,
   OIDCProviderCatalogItem,
@@ -89,8 +89,8 @@ export const useOIDCProviderManagement = () => {
   const loadAll = async () => {
     await runLoad(async () => {
       const [catalogData, providersData] = await Promise.all([
-        ConfigAPI.getOIDCProviderCatalog(),
-        ConfigAPI.getOIDCProviders(),
+        configAuthApi.getOIDCProviderCatalog(),
+        configAuthApi.getOIDCProviders(),
       ]);
       catalog.value = catalogData;
       providers.value = providersData;
@@ -175,7 +175,7 @@ export const useOIDCProviderManagement = () => {
       const isQqProvider = form.type === "fnknock_qq";
       const scopes = normalizeOidcScopes(form.scopes);
       const enabled = isCreateConfigComplete();
-      const provider = await ConfigAPI.createOIDCProvider({
+      const provider = await configAuthApi.createOIDCProvider({
         type: form.type,
         name: form.name.trim(),
         enabled: isQqProvider ? false : enabled,
@@ -194,10 +194,10 @@ export const useOIDCProviderManagement = () => {
             },
       });
       if (isQqProvider) {
-        const testResult = await ConfigAPI.testOIDCProvider(provider.id);
+        const testResult = await configAuthApi.testOIDCProvider(provider.id);
         if (!testResult.success) {
           try {
-            await ConfigAPI.deleteOIDCProvider(provider.id);
+            await configAuthApi.deleteOIDCProvider(provider.id);
           } catch {
             // The provider remains disabled if cleanup fails.
           }
@@ -205,7 +205,7 @@ export const useOIDCProviderManagement = () => {
             testResult.message || t("admin.oidcProviders.operationFailed"),
           );
         }
-        await ConfigAPI.updateOIDCProvider(provider.id, { enabled: true });
+        await configAuthApi.updateOIDCProvider(provider.id, { enabled: true });
       }
       form.clientId = "";
       form.clientSecret = "";
@@ -243,7 +243,7 @@ export const useOIDCProviderManagement = () => {
     if (!editForm.id) return;
     await runMutate(async () => {
       const scopes = normalizeOidcScopes(editForm.scopes);
-      await ConfigAPI.updateOIDCProvider(editForm.id!, {
+      await configAuthApi.updateOIDCProvider(editForm.id!, {
         name: editForm.name.trim(),
         enabled: editForm.enabled === true,
         connection_config:
@@ -271,7 +271,7 @@ export const useOIDCProviderManagement = () => {
 
   const deleteProvider = async (id: string) => {
     await runMutate(async () => {
-      await ConfigAPI.deleteOIDCProvider(id);
+      await configAuthApi.deleteOIDCProvider(id);
       toast.success(t("admin.oidcProviders.providerDeleted"));
       await loadAll();
     });

@@ -2,7 +2,7 @@ import { onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "@admin-shared/utils/toast";
 import { extractErrorMessage } from "@frontend-core/errors/extractErrorMessage";
-import { ConfigAPI } from "@/lib/api/config";
+import { configAuthApi } from "@/lib/api/config-auth-api";
 import type {
   LdapProviderCatalogItem,
   LdapProviderType,
@@ -97,8 +97,8 @@ export const useLdapProviderManagement = () => {
     isLoading.value = true;
     try {
       const [definitions, items] = await Promise.all([
-        ConfigAPI.getLdapProviderCatalog(),
-        ConfigAPI.getLdapProviders(),
+        configAuthApi.getLdapProviderCatalog(),
+        configAuthApi.getLdapProviders(),
       ]);
       catalog.value = definitions;
       providers.value = items;
@@ -168,9 +168,9 @@ export const useLdapProviderManagement = () => {
     isSaving.value = true;
     try {
       if (editingId.value) {
-        await ConfigAPI.updateLdapProvider(editingId.value, payload());
+        await configAuthApi.updateLdapProvider(editingId.value, payload());
       } else {
-        await ConfigAPI.createLdapProvider(payload());
+        await configAuthApi.createLdapProvider(payload());
       }
       toast.success(t("admin.ldapProviders.saved"));
       showDialog.value = false;
@@ -190,7 +190,7 @@ export const useLdapProviderManagement = () => {
   ) => {
     mutatingId.value = provider.id;
     try {
-      const result = await ConfigAPI.testLdapProvider(provider.id, credentials);
+      const result = await configAuthApi.testLdapProvider(provider.id, credentials);
       if (!result.success) throw new Error(result.message);
       toast.success(result.message || t("admin.ldapProviders.testSucceeded"));
       await load();
@@ -236,7 +236,7 @@ export const useLdapProviderManagement = () => {
   const removeProvider = async (id: string) => {
     mutatingId.value = id;
     try {
-      await ConfigAPI.deleteLdapProvider(id);
+      await configAuthApi.deleteLdapProvider(id);
       toast.success(t("admin.ldapProviders.deleted"));
       await load();
     } catch (error) {

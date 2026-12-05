@@ -30,8 +30,16 @@ pub(super) async fn entries(path: &str, limit: usize) -> io::Result<Vec<FileEntr
     let path = path.to_string();
     blocking(move || {
         let directory = open_directory(&path)?;
+        // On Linux the traversal handle is opened with O_PATH. Open the same
+        // directory for reading before passing it to the directory iterator.
+        let reader = fs::openat(
+            &directory,
+            ".",
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )?;
         let mut entries = Vec::new();
-        for item in Dir::read_from(&directory)? {
+        for item in Dir::new(reader)? {
             let item = item?;
             let name = item.file_name().to_str().map_err(|_| {
                 io::Error::new(

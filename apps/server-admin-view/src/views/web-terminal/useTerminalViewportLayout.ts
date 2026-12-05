@@ -89,6 +89,7 @@ export const useTerminalViewportLayout = ({
           minHeight: terminalHeight.value,
         }
       : {
+          flexBasis: terminalHeight.value,
           maxHeight: terminalHeight.value,
         };
   });

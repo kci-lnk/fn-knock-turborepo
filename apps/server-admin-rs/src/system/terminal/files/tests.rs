@@ -40,6 +40,36 @@ async fn command(
     .unwrap()
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn local_listing_reads_a_directory_below_a_search_only_parent() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let parent = directory.path().join("parent");
+    let leaf = parent.join("leaf");
+    fs::create_dir_all(&leaf).await.unwrap();
+    fs::write(leaf.join("entry.txt"), b"abc").await.unwrap();
+
+    fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o111))
+        .await
+        .unwrap();
+    let backend = Backend::Local(leaf);
+    let listing = async {
+        let path = backend.directory(None).await?;
+        backend.entries(&path).await
+    }
+    .await;
+    fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700))
+        .await
+        .unwrap();
+
+    let entries = listing.unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "entry.txt");
+    assert_eq!(entries[0].size, Some(3));
+}
+
 #[tokio::test]
 async fn binary_upload_preserves_existing_files_and_cleans_staging() {
     let directory = tempfile::tempdir().unwrap();

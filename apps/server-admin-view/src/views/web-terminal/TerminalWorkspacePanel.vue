@@ -306,15 +306,16 @@ const closeFiles = async () => {
 
     <div
       v-show="!isBooting && selectedTarget && selectedSession"
-      class="flex min-h-0 min-w-0 flex-1 gap-3"
+      :ref="setTerminalPanelRef"
+      :class="[
+        'flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 sm:gap-3',
+        terminalPanelClass,
+      ]"
+      :style="terminalPanelStyle"
     >
       <div
-        :ref="setTerminalPanelRef"
-        :class="[
-          'flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 sm:gap-3',
-          terminalPanelClass,
-        ]"
-        :style="terminalPanelStyle"
+        class="flex min-h-0 min-w-0 flex-1 gap-3"
+        :style="terminalFrameStyle"
       >
         <div
           :ref="setTerminalFrameElement"
@@ -324,7 +325,6 @@ const closeFiles = async () => {
               ? 'border-cyan-400/65 shadow-[0_0_0_1px_rgba(34,211,238,0.26),0_16px_38px_rgba(8,145,178,0.14)]'
               : 'border-white/8',
           ]"
-          :style="terminalFrameStyle"
           :title="terminalWindowSubtitle"
         >
           <TerminalWindowChrome
@@ -371,53 +371,56 @@ const closeFiles = async () => {
           />
         </div>
 
-        <div
-          v-if="showMobileAccessoryBar"
-          :ref="setMobileAccessoryBarRef"
-          class="shrink-0 rounded-2xl border border-border/70 bg-muted/15 p-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] sm:p-2.5 sm:pb-2.5"
+        <aside
+          v-if="filesOpen && wideFilesPanel && !isTerminalFullscreen"
+          class="@container/files relative min-h-0 w-[min(46%,30rem)] shrink-0 overflow-hidden rounded-xl border border-border/70"
         >
-          <TerminalMobileToolbar
-            :armed-modifier="armedModifier"
-            :armed-modifier-label="armedModifierLabel"
-            :disabled="toolbarDisabled"
-            :font-size="terminalFontSize"
-            :keep-focused="keepTerminalFocused"
-            :modifier-labels="toolbarModifierLabels"
-            :navigation-shortcuts="toolbarNavigationShortcuts"
-            :nudge-font-size="nudgeTerminalFontSize"
-            :primary-shortcuts="toolbarPrimaryShortcuts"
-            :reset-font-size="resetTerminalFontSize"
-            :send-shortcut="sendToolbarShortcut"
-            :show="showMobileToolbar"
-            :toggle-modifier="toggleArmedModifier"
-          />
-        </div>
-
-        <div
-          :ref="setTerminalStatusRef"
-          class="flex shrink-0 flex-col gap-2 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between"
-        >
-          <span class="truncate">{{ terminalWindowSubtitle }}</span>
-          <span
-            v-if="connectionState === 'connecting'"
-            class="inline-flex items-center gap-1.5"
-          >
-            <LoaderCircle class="h-3.5 w-3.5 animate-spin" />
-            <span>{{ statusTone }}</span>
-          </span>
-        </div>
+          <div class="absolute inset-0">
+            <TerminalFilesPanel
+              :controller="files"
+              :target="selectedTargetName ?? ''"
+              :identity="selectedTargetEndpoint"
+              @close="closeFiles"
+            />
+          </div>
+        </aside>
       </div>
-      <aside
-        v-if="filesOpen && wideFilesPanel"
-        class="@container/files min-h-0 w-[min(46%,30rem)] shrink-0 overflow-hidden rounded-xl border border-border/70"
+
+      <div
+        v-if="showMobileAccessoryBar"
+        :ref="setMobileAccessoryBarRef"
+        class="shrink-0 rounded-2xl border border-border/70 bg-muted/15 p-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] sm:p-2.5 sm:pb-2.5"
       >
-        <TerminalFilesPanel
-          :controller="files"
-          :target="selectedTargetName ?? ''"
-          :identity="selectedTargetEndpoint"
-          @close="closeFiles"
+        <TerminalMobileToolbar
+          :armed-modifier="armedModifier"
+          :armed-modifier-label="armedModifierLabel"
+          :disabled="toolbarDisabled"
+          :font-size="terminalFontSize"
+          :keep-focused="keepTerminalFocused"
+          :modifier-labels="toolbarModifierLabels"
+          :navigation-shortcuts="toolbarNavigationShortcuts"
+          :nudge-font-size="nudgeTerminalFontSize"
+          :primary-shortcuts="toolbarPrimaryShortcuts"
+          :reset-font-size="resetTerminalFontSize"
+          :send-shortcut="sendToolbarShortcut"
+          :show="showMobileToolbar"
+          :toggle-modifier="toggleArmedModifier"
         />
-      </aside>
+      </div>
+
+      <div
+        :ref="setTerminalStatusRef"
+        class="flex shrink-0 flex-col gap-2 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between"
+      >
+        <span class="truncate">{{ terminalWindowSubtitle }}</span>
+        <span
+          v-if="connectionState === 'connecting'"
+          class="inline-flex items-center gap-1.5"
+        >
+          <LoaderCircle class="h-3.5 w-3.5 animate-spin" />
+          <span>{{ statusTone }}</span>
+        </span>
+      </div>
     </div>
 
     <Sheet

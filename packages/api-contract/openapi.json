@@ -43240,6 +43240,26 @@
             }
           },
           {
+            "description": "Inclusive context boundary. Supply both timestamps and client_ip, maximum span 2 hours.",
+            "in": "query",
+            "name": "start_at",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive context boundary. Supply both timestamps and client_ip, maximum span 2 hours.",
+            "in": "query",
+            "name": "end_at",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
             "in": "query",
             "name": "sort",
             "required": false,

@@ -7038,6 +7038,22 @@ export const enAdmin = {
     },
   },
   eventCenter: {
+    requests: {
+      upgrade: "Update the gateway to query requests by minute.",
+      info: "Event information",
+      title: "Related requests",
+      trigger: "Triggering request",
+      hits: "Matching requests",
+      context: "Nearby requests",
+      noIp: "No source IP or event time available",
+      missing: "No request ID available for an exact lookup",
+      unavailable: "Request log not found. Available event information is shown.",
+      failed: "Could not retrieve request logs",
+      empty: "No requests in this time window",
+      back: "Back to list",
+      retry: "Retry",
+      minutes: "± {n} min",
+    },
     title: "Event center",
     description:
       "View system events and configure notification providers, alert rules, and delivery records from the event stream.",

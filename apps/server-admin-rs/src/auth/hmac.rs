@@ -44,6 +44,44 @@ pub async fn hmac_middleware(
     req: Request<Body>,
     next: Next,
 ) -> Response {
+    // Some login routes are public. Only a signed assertion from the gateway
+    // may associate their events with an existing request.
+    if let Some(link) = verified_request_link(state.settings.hmac_secret.trim(), &req) {
+        return crate::trace_id::REQUEST_LINK
+            .scope(link, check_hmac(state, req, next))
+            .await;
+    }
+    check_hmac(state, req, next).await
+}
+
+fn verified_request_link(secret: &str, req: &Request<Body>) -> Option<serde_json::Value> {
+    let get = |key: &str| req.headers().get(key)?.to_str().ok();
+    let id = get("x-fn-knock-trace-id")?;
+    let stamp = get("x-timestamp")?;
+    if secret.is_empty()
+        || !crate::trace_id::is_valid_trace_id(id)
+        || time_utils::now_ms().abs_diff(stamp.parse().ok()?)
+            > super::hmac_nonce::TIMESTAMP_WINDOW_MS as u64
+    {
+        return None;
+    }
+    let method = req.method().as_str();
+    let host = get("x-forwarded-host")?;
+    let path = get("x-forwarded-path")?;
+    let ip = get("x-real-ip")?;
+    let mut proof = HmacSha256::new_from_slice(secret.as_bytes()).ok()?;
+    proof.update(
+        ["fn-knock-trace-v1", id, stamp, method, host, path, ip]
+            .join("\n")
+            .as_bytes(),
+    );
+    proof
+        .verify_slice(&hex::decode(get("x-fn-knock-trace-signature")?).ok()?)
+        .ok()?;
+    Some(serde_json::json!({"trace_id":id,"host":host,"path":path,"ip":ip,"method":method}))
+}
+
+async fn check_hmac(state: AppState, req: Request<Body>, next: Next) -> Response {
     if !requires_hmac(req.uri().path()) {
         return next.run(req).await;
     }
@@ -375,6 +413,40 @@ mod tests {
             parse_hmac_headers(&headers).expect_err("short nonce"),
             (StatusCode::BAD_REQUEST, "invalidNonceLength")
         );
+    }
+
+    #[test]
+    fn event_link_rejects_unsigned_or_changed_metadata() {
+        let id = "trc_3f93d40a-89ea-4dbe-a04f-67692778d973";
+        let stamp = time_utils::now_ms().to_string();
+        let mut req = Request::builder()
+            .method("POST")
+            .header("x-fn-knock-trace-id", id)
+            .header("x-timestamp", &stamp)
+            .header("x-forwarded-host", "example.test")
+            .header("x-forwarded-path", "/api/auth/logout")
+            .header("x-real-ip", "192.0.2.1")
+            .body(Body::empty())
+            .unwrap();
+        assert!(verified_request_link("test-key", &req).is_none());
+        let mut mac = HmacSha256::new_from_slice(b"test-key").unwrap();
+        mac.update(
+            format!(
+                "fn-knock-trace-v1\n{id}\n{stamp}\nPOST\nexample.test\n/api/auth/logout\n192.0.2.1"
+            )
+            .as_bytes(),
+        );
+        req.headers_mut().insert(
+            "x-fn-knock-trace-signature",
+            hex::encode(mac.finalize().into_bytes()).parse().unwrap(),
+        );
+        assert_eq!(
+            verified_request_link("test-key", &req).unwrap()["trace_id"],
+            id
+        );
+        req.headers_mut()
+            .insert("x-real-ip", "192.0.2.2".parse().unwrap());
+        assert!(verified_request_link("test-key", &req).is_none());
     }
 
     #[test]

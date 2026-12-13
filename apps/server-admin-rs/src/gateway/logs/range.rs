@@ -36,9 +36,56 @@ pub(super) fn validate(query: &GatewayLogQuery) -> anyhow::Result<Option<(Date, 
     }
 }
 
+pub(super) fn apply_context_window(query: &mut GatewayLogQuery) -> anyhow::Result<()> {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+    match (&query.start_at, &query.end_at) {
+        (None, None) => Ok(()),
+        (Some(start), Some(end)) => {
+            anyhow::ensure!(
+                query.from.is_none()
+                    && query.to.is_none()
+                    && query.date.is_none()
+                    && query.trace_id.is_none()
+                    && query
+                        .client_ip
+                        .as_deref()
+                        .is_some_and(|ip| ip.parse::<std::net::IpAddr>().is_ok()),
+                "context requires a client IP without date or trace filters"
+            );
+            let a = OffsetDateTime::parse(start, &Rfc3339)?;
+            let b = OffsetDateTime::parse(end, &Rfc3339)?;
+            anyhow::ensure!(
+                a <= b && b - a <= time::Duration::hours(2),
+                "invalid context window"
+            );
+            query.from = Some(start.clone());
+            query.to = Some(end.clone());
+            Ok(())
+        }
+        _ => anyhow::bail!("start_at and end_at must be supplied together"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn context_window_requires_ip_and_bounded_pair() {
+        let mut q = GatewayLogQuery {
+            start_at: Some("2026-01-01T23:55:00Z".into()),
+            ..Default::default()
+        };
+        assert!(apply_context_window(&mut q).is_err());
+        q.end_at = Some("2026-01-02T00:05:00Z".into());
+        assert!(apply_context_window(&mut q).is_err());
+        q.client_ip = Some("::1".into());
+        assert!(apply_context_window(&mut q).is_ok());
+        assert_eq!(q.from, q.start_at);
+        q.from = None;
+        q.to = None;
+        q.end_at = Some("2026-01-02T02:05:00Z".into());
+        assert!(apply_context_window(&mut q).is_err());
+    }
     #[test]
     fn validates_calendar_dates_and_inclusive_thirty_day_limit() {
         for (from, to, valid) in [

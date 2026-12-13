@@ -23816,6 +23816,10 @@ export interface operations {
                 credential?: string;
                 waf_status?: "has_waf" | "none";
                 trace_id?: string;
+                /** @description Inclusive context boundary. Supply both timestamps and client_ip, maximum span 2 hours. */
+                start_at?: string;
+                /** @description Inclusive context boundary. Supply both timestamps and client_ip, maximum span 2 hours. */
+                end_at?: string;
                 sort?: "time";
                 /** @description Exact client IP, or unknown for missing client IP */
                 client_ip?: string;

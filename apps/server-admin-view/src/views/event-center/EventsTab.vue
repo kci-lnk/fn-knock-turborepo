@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { ref, watch } from "vue";
+import EventRequests from "./EventRequests.vue";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { useI18n } from "vue-i18n";
 import { Eye, Loader2, Trash2 } from "lucide-vue-next";
 import { Badge } from "@/components/ui/badge";
@@ -87,6 +90,12 @@ const {
 } = useSystemEventDisplay({
   activeEvent,
   translate: (key, params) => (params ? t(key, params) : t(key)),
+});
+const detailTab = ref("info");
+const requestCopy = ref<string>();
+watch([activeEvent, isDetailsOpen], () => {
+  detailTab.value = "info";
+  requestCopy.value = undefined;
 });
 </script>
 
@@ -256,12 +265,14 @@ const {
                     >
                       <HumanFriendlyTime :value="event.happened_at" />
                     </div>
-                    <div
-                      class="min-w-0 text-sm font-semibold leading-6"
+                    <button
+                      type="button"
+                      @click="viewDetails(event)"
+                      class="min-w-0 cursor-pointer text-left text-sm font-semibold leading-6 hover:underline"
                       :class="eventTypeTextClass(event)"
                     >
                       {{ formatSystemEventTypeLabel(event) }}
-                    </div>
+                    </button>
                   </div>
                 </div>
                 <div
@@ -367,28 +378,48 @@ const {
       :description="t('admin.eventCenter.events.detailDescription')"
       max-width-class="sm:max-w-[760px]"
       close-variant="default"
-      :copy-text="detailCopyText"
+      :copy-text="detailTab === 'info' ? detailCopyText : requestCopy"
     >
-      <div v-if="activeEvent" class="space-y-6">
-        <TraceIdLink :trace-id="activeEvent.trace_id" />
-        <DetailFieldsGrid :items="detailItems" />
+      <Tabs
+        v-if="activeEvent && isDetailsOpen"
+        :key="activeEvent.id"
+        v-model="detailTab"
+      >
+        <TabsList>
+          <TabsTrigger value="info">{{
+            t("admin.eventCenter.requests.info")
+          }}</TabsTrigger>
+          <TabsTrigger value="requests">{{
+            t("admin.eventCenter.requests.title")
+          }}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="info" class="space-y-6">
+          <TraceIdLink :trace-id="activeEvent.trace_id" />
+          <DetailFieldsGrid :items="detailItems" />
 
-        <div v-if="activeEvent.tags?.length" class="space-y-2">
-          <div class="text-sm font-medium text-foreground">
-            {{ t("admin.eventCenter.events.tags") }}
+          <div v-if="activeEvent.tags?.length" class="space-y-2">
+            <div class="text-sm font-medium text-foreground">
+              {{ t("admin.eventCenter.events.tags") }}
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <Badge
+                v-for="tag in activeEvent.tags"
+                :key="tag"
+                variant="secondary"
+                class="rounded-full px-2 py-0.5"
+              >
+                {{ tag }}
+              </Badge>
+            </div>
           </div>
-          <div class="flex flex-wrap gap-2">
-            <Badge
-              v-for="tag in activeEvent.tags"
-              :key="tag"
-              variant="secondary"
-              class="rounded-full px-2 py-0.5"
-            >
-              {{ tag }}
-            </Badge>
-          </div>
-        </div>
-      </div>
+        </TabsContent>
+        <TabsContent value="requests">
+          <EventRequests
+            :event="activeEvent"
+            @copy-change="requestCopy = $event"
+          />
+        </TabsContent>
+      </Tabs>
     </DetailDialog>
   </div>
 </template>

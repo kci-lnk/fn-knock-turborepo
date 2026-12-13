@@ -6983,6 +6983,22 @@ export const koKRAdmin = {
     },
   },
   eventCenter: {
+    requests: {
+      upgrade: "분 단위 조회를 사용하려면 게이트웨이를 업데이트하세요.",
+      info: "이벤트 정보",
+      title: "관련 요청",
+      trigger: "이벤트를 발생시킨 요청",
+      hits: "일치하는 요청",
+      context: "전후 요청",
+      noIp: "원본 IP 또는 이벤트 시간이 없습니다",
+      missing: "요청 ID가 없어 정확히 조회할 수 없습니다",
+      unavailable: "로그가 없어 사용 가능한 이벤트 정보를 표시합니다",
+      failed: "요청 로그 조회 실패",
+      empty: "해당 시간대에 요청이 없습니다",
+      back: "목록으로 돌아가기",
+      retry: "다시 시도",
+      minutes: "전후 {n}분",
+    },
     title: "이벤트 센터",
     description:
       "시스템 이벤트를 한곳에서 확인하고, 이벤트 스트림을 바탕으로 알림 제공자와 경고 규칙 및 전송 이력을 관리합니다.",

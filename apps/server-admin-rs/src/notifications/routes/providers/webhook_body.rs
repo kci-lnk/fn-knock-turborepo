@@ -569,6 +569,7 @@ pub(in crate::notifications::routes) fn sanitize_webhook_event_snapshot(event: &
             Value::Object(object) => {
                 object.remove("trace_id");
                 object.remove("waf_trace_id");
+                object.remove("request_summary");
                 object.values_mut().for_each(strip_trace_fields);
             }
             Value::Array(values) => values.iter_mut().for_each(strip_trace_fields),

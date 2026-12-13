@@ -94,3 +94,124 @@ mod tests {
         );
     }
 }
+
+// Scoped only by the authenticated RPC bridge or a verified gateway signature.
+tokio::task_local! { pub(crate) static REQUEST_LINK: Value; }
+
+pub(crate) fn current_id() -> Option<String> {
+    REQUEST_LINK
+        .try_with(|link| event_trace_id(link).map(str::to_owned))
+        .ok()
+        .flatten()
+}
+
+fn summary(config: &Value, fields: &Value, at: &str) -> Option<Value> {
+    let logging = &config["gateway_logging"];
+    if logging["enabled"] != true {
+        return None;
+    }
+    let ip = fields["ip"].as_str()?.parse::<std::net::IpAddr>().ok()?;
+    if ip.to_canonical().is_loopback() && logging["record_localhost"] != true {
+        return None;
+    }
+    let mut result = serde_json::json!({"time":at,"client_ip":ip.to_string()});
+    if let Some(method) = fields["method"]
+        .as_str()
+        .filter(|s| s.len() <= 16 && s.bytes().all(|b| b.is_ascii_uppercase()))
+    {
+        result["method"] = method.into();
+    }
+    if let Some(host) = fields["host"]
+        .as_str()
+        .filter(|v| v.len() <= 255 && !v.contains(['@', '/', '?', '#']))
+    {
+        result["host"] = host.into();
+    }
+    if let Some(status) = fields["status"]
+        .as_u64()
+        .filter(|v| (100..=599).contains(v))
+    {
+        result["status"] = status.into();
+    }
+    if let Some(path) = fields["path"].as_str() {
+        let mut sensitive = false;
+        let clean = path
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .split('/')
+            .map(|part| {
+                let redact = sensitive || part.len() > 32 || part.contains(['%', '@', '=']);
+                sensitive |= matches!(
+                    part.to_ascii_lowercase().as_str(),
+                    "token" | "secret" | "password" | "key" | "reset" | "invite" | "callback"
+                );
+                if redact { "[redacted]" } else { part }
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        result["path"] = clean.chars().take(512).collect::<String>().into();
+    }
+    Some(result)
+}
+
+pub(crate) fn current_summary(state: &crate::state::AppState, at: &str) -> Option<Value> {
+    REQUEST_LINK
+        .try_with(|link| summary(&state.storage.store.config_snapshot(), link, at))
+        .ok()
+        .flatten()
+}
+
+pub(crate) fn attach_request(state: &crate::state::AppState, event: &mut Value) {
+    let at = event["happened_at"].as_str().unwrap_or_default().to_owned();
+    let brief = match event["type"].as_str().unwrap_or_default() {
+        "FN_EVENT_AUTH_LOGOUT" if event["payload"]["logout_source"] != "user_logout" => return,
+        "FN_EVENT_AUTH_LOGIN_SUCCESS"
+        | "FN_EVENT_AUTH_LOGIN_FAILURE"
+        | "FN_EVENT_AUTH_LOGOUT"
+        | "FN_EVENT_AUTH_SESSION_IP_DRIFT"
+        | "FN_EVENT_SECURITY_SCANNER_BLOCKED" => {
+            let Some(id) = current_id() else { return };
+            event["trace_id"] = id.into();
+            current_summary(state, &at)
+        }
+        "FN_EVENT_WAF_BLOCKED"
+        | "FN_EVENT_GATEWAY_THROTTLE_BLOCKED"
+        | "FN_EVENT_GATEWAY_VISIBILITY_BLOCKED"
+            if event_trace_id(event).is_some() =>
+        {
+            summary(
+                &state.storage.store.config_snapshot(),
+                &event["payload"],
+                &at,
+            )
+        }
+        _ => return,
+    };
+    if let Some(brief) = brief
+        && event["payload"].is_object()
+    {
+        event["payload"]["request_summary"] = brief;
+    }
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn summary_respects_config_and_allowlist() {
+        let mut input =
+            json!({"ip":"192.0.2.1","path":"/token//abc?q=secret","cookie":"secret","status":403});
+        assert!(summary(&json!({}), &input, "now").is_none());
+        let config = json!({"gateway_logging":{"enabled":true}});
+        assert_eq!(
+            summary(&config, &input, "now"),
+            Some(
+                json!({"client_ip":"192.0.2.1","time":"now","path":"/token/[redacted]/[redacted]","status":403})
+            )
+        );
+        input["ip"] = "::1".into();
+        assert!(summary(&config, &input, "now").is_none());
+    }
+}

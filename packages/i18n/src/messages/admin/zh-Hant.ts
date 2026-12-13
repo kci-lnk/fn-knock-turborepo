@@ -6463,6 +6463,22 @@ export const zhHantAdmin = {
     },
   },
   eventCenter: {
+    requests: {
+      upgrade: "目前的閘道不支援按分鐘查詢，請升級閘道。",
+      info: "事件資訊",
+      title: "關聯請求",
+      trigger: "觸發請求",
+      hits: "命中請求",
+      context: "上下文請求",
+      noIp: "沒有可供查詢的來源 IP 或事件時間",
+      missing: "缺少請求識別碼，無法精確查詢",
+      unavailable: "找不到請求日誌，已保留可用的事件資訊",
+      failed: "查詢請求日誌失敗",
+      empty: "此時間範圍內沒有相關請求",
+      back: "返回清單",
+      retry: "重試",
+      minutes: "前後各 {n} 分鐘",
+    },
     title: "事件中心",
     description:
       "統一查看系統事件，並基於事件流配置通知提供商、告警規則與投遞記錄。",

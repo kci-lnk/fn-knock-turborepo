@@ -659,3 +659,51 @@ fn scanner_exemption_respects_required_login_path_precedence() {
         );
     }
 }
+
+#[tokio::test]
+async fn request_links_preserve_scan_threshold_and_all_trace_ids() {
+    let (_dir, state) = scanner_test_state().await;
+    let ip = "203.0.113.19";
+    let store = &state.storage.store;
+    store
+        .set_config_top_level_value("gateway_logging", json!({"enabled":true}))
+        .await
+        .unwrap();
+    let now = time_utils::now_ms();
+    let ids = [
+        "trc_3f93d40a-89ea-4dbe-a04f-67692778d973",
+        "trc_3f93d40a-89ea-4dbe-a04f-67692778d974",
+        "trc_3f93d40a-89ea-4dbe-a04f-67692778d975",
+    ];
+    for id in &ids[..2] {
+        let hit = json!({"path":"/same","createdAt":now,"trace_id":id});
+        assert_eq!(
+            store
+                .record_scanner_suspicious_hit(ip, &hit, now, 0, 0, 360)
+                .await
+                .unwrap(),
+            1
+        );
+    }
+    let mut policy = preflight_policy(&[]);
+    policy.ip_exempt = false;
+    policy.client_ip = ip.into();
+    policy.settings.threshold = 2;
+    let result = crate::trace_id::REQUEST_LINK
+        .scope(
+            json!({"trace_id":ids[2],"ip":ip,"path":"/last?hidden","method":"GET"}),
+            record_uncommon_path_for_preflight(&state, "/last", &policy),
+        )
+        .await
+        .unwrap();
+    assert!(result.blocked);
+    let events = store.find_system_events_by_trace(ids[2]).await.unwrap();
+    assert_eq!(events.len(), 1);
+    let payload = &events[0]["payload"];
+    assert_eq!(payload["request_summary"]["path"], "/last");
+    let hits = payload["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 3);
+    for id in ids {
+        assert!(hits.iter().any(|item| item["trace_id"] == id));
+    }
+}

@@ -108,6 +108,8 @@ impl Store {
         )
         .ignore();
         pipe.del(scanner_blacklist_data_key(ip));
+        pipe.del(format!("{}:requests", scanner_suspicious_key(ip)))
+            .ignore();
         pipe.del(scanner_suspicious_key(ip)).ignore();
         pipe.zrem(SCANNER_BLACKLIST_INDEX_KEY, ip).ignore();
         let deleted: Vec<i64> = pipe.query_async(&mut conn).await?;
@@ -198,9 +200,21 @@ impl Store {
         ttl_seconds: i64,
     ) -> crate::storage::StorageResult<i64> {
         let key = scanner_suspicious_key(ip);
-        let serialized = serde_json::to_string(hit).unwrap_or_else(|_| "{}".to_string());
+        // Keep the original path/millisecond member identity for threshold counts.
+        let mut identity = hit.clone();
+        if let Some(obj) = identity.as_object_mut() {
+            obj.remove("trace_id");
+            obj.remove("request_summary");
+        }
+        let serialized = identity.to_string();
         let mut conn = self.conn();
         let mut pipe = redis::pipe();
+        let links = format!("{key}:requests");
+        if hit.get("trace_id").is_some() {
+            pipe.zadd(&links, hit.to_string(), now_ms).ignore();
+            pipe.zrembyscore(&links, 0, min_score_ms).ignore();
+            pipe.expire(&links, ttl_seconds.max(1)).ignore();
+        }
         pipe.zadd(&key, serialized, now_ms).ignore();
         pipe.zrembyscore(&key, 0, min_score_ms).ignore();
         pipe.expire(&key, ttl_seconds.max(1)).ignore();
@@ -226,10 +240,40 @@ impl Store {
             .arg("+inf")
             .query_async(&mut conn)
             .await?;
-        Ok(raws
-            .into_iter()
-            .filter_map(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .collect())
+        let links: Vec<String> = redis::cmd("ZRANGEBYSCORE")
+            .arg(format!("{key}:requests"))
+            .arg(min_score_ms)
+            .arg("+inf")
+            .query_async(&mut conn)
+            .await?;
+        // Only the threshold set determines membership. Side records may
+        // survive a counter reset or a change to the scan window.
+        let mut by_hit = std::collections::HashMap::new();
+        for link in links
+            .iter()
+            .filter_map(|raw| serde_json::from_str::<Value>(raw).ok())
+        {
+            if let (Some(at), Some(path)) = (link["createdAt"].as_i64(), link["path"].as_str()) {
+                by_hit
+                    .entry((at, path.to_owned()))
+                    .or_insert_with(Vec::new)
+                    .push(link);
+            }
+        }
+        let mut result = Vec::with_capacity(raws.len());
+        for hit in raws
+            .iter()
+            .filter_map(|raw| serde_json::from_str::<Value>(raw).ok())
+        {
+            if let (Some(at), Some(path)) = (hit["createdAt"].as_i64(), hit["path"].as_str())
+                && let Some(links) = by_hit.remove(&(at, path.to_owned()))
+            {
+                result.extend(links);
+            } else {
+                result.push(hit);
+            }
+        }
+        Ok(result)
     }
 
     pub async fn add_scanner_blacklist_record(
@@ -277,6 +321,8 @@ impl Store {
         let mut pipe = redis::pipe();
         for ip in &clean_ips {
             pipe.del(scanner_blacklist_data_key(ip)).ignore();
+            pipe.del(format!("{}:requests", scanner_suspicious_key(ip)))
+                .ignore();
             pipe.del(scanner_suspicious_key(ip)).ignore();
         }
         pipe.zrem(SCANNER_BLACKLIST_INDEX_KEY, clean_ips).ignore();

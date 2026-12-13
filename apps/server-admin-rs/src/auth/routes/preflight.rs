@@ -254,12 +254,17 @@ pub(super) async fn apply_preflight_behavior_with_grant_inspection(
                 .is_recent_auth_ip_active(client_ip, time_utils::now_ms() / 1000)
                 .await?
         {
-            let _ = scanner::record_uncommon_path_for_preflight(
+            let hit = scanner::record_uncommon_path_for_preflight(
                 state,
                 &forwarded_path,
                 &scanner_policy,
             )
             .await?;
+            if hit.hit_count > 0
+                && let Some(id) = crate::trace_id::current_id()
+            {
+                insert_header_value(response, "X-Fn-Knock-Scanner-Trace", &id);
+            }
         }
     }
 

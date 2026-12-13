@@ -218,6 +218,7 @@ fn waf_blocked_body(event: &Value) -> Option<InternalSystemEventBody> {
     for key in [
         "host",
         "path",
+        "method",
         "request_uri",
         "route_type",
         "route_key",
@@ -995,6 +996,7 @@ async fn publish_system_event_body(
 
     let (dedupe_key, dedupe_ttl_seconds) = resolve_system_event_dedupe(&body);
     let mut event = build_event_envelope(body, subject, dedupe_key);
+    crate::trace_id::attach_request(state, &mut event);
     hydrate_system_event_ip_locations_for_write(state, std::slice::from_mut(&mut event)).await;
     let written = state
         .storage
@@ -1084,6 +1086,7 @@ async fn publish_internal_event(
 
     let (dedupe_key, dedupe_ttl_seconds) = resolve_system_event_dedupe(&body);
     let mut event = build_event_envelope(body, subject, dedupe_key);
+    crate::trace_id::attach_request(&state, &mut event);
     hydrate_system_event_ip_locations_for_write(&state, std::slice::from_mut(&mut event)).await;
     match state
         .storage

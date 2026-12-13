@@ -6547,6 +6547,22 @@ export const zhCNAdmin = {
     },
   },
   eventCenter: {
+    requests: {
+      upgrade: "当前网关不支持按分钟查询，请升级网关。",
+      info: "事件信息",
+      title: "关联请求",
+      trigger: "触发请求",
+      hits: "命中请求",
+      context: "上下文请求",
+      noIp: "没有可用于查询的来源 IP 或事件时间",
+      missing: "缺少请求标识，无法精确查询",
+      unavailable: "未找到请求日志，已保留可用的事件信息",
+      failed: "请求日志查询失败",
+      empty: "此时间范围内没有相关请求",
+      back: "返回列表",
+      retry: "重试",
+      minutes: "前后各 {n} 分钟",
+    },
     title: "事件中心",
     description:
       "统一查看系统事件，并基于事件流配置通知提供商、告警规则与投递记录。",

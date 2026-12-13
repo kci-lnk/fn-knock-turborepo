@@ -138,7 +138,15 @@ pub(crate) async fn record_uncommon_path_for_preflight(
     let clean_ip = &policy.client_ip;
     let now = time_utils::now_ms();
     let clean_path = normalize_scanner_path(path);
-    let hit = json!({ "path": clean_path, "createdAt": now });
+    let mut hit = json!({ "path": clean_path, "createdAt": now });
+    if let Some(id) = crate::trace_id::current_id() {
+        hit["trace_id"] = json!(id);
+        if let Some(summary) =
+            crate::trace_id::current_summary(state, &time_utils::iso_from_ms(now))
+        {
+            hit["request_summary"] = summary;
+        }
+    }
     let min_score = now - settings.window_seconds * 1000;
     let window_min_score = now - settings.window_minutes * 60 * 1000;
     let hit_count = state
@@ -189,7 +197,8 @@ pub(crate) async fn record_uncommon_path_for_preflight(
             "blockedAt": now,
             "windowMinutes": settings.window_minutes,
             "threshold": settings.threshold,
-            "hits": hits,
+            // Blacklist records have a different lifetime and audience.
+            "hits": hits.iter().map(|hit| json!({"path":hit["path"],"createdAt":hit["createdAt"]})).collect::<Vec<_>>(),
         });
         if let Some(location) = ip_location.clone()
             && let Some(object) = record.as_object_mut()
@@ -208,19 +217,19 @@ pub(crate) async fn record_uncommon_path_for_preflight(
         )
         .await
         .unwrap_or_default();
-        let event_hits = record
-            .get("hits")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
+        let event_hits = hits
             .into_iter()
             .filter_map(|hit| {
                 let path = hit.get("path").and_then(Value::as_str)?;
                 let created_at = hit.get("createdAt").and_then(Value::as_i64)?;
-                Some(json!({
-                    "path": path,
-                    "created_at": time_utils::iso_from_ms(created_at),
-                }))
+                let mut item =
+                    json!({"path":path,"created_at":time_utils::iso_from_ms(created_at)});
+                for key in ["trace_id", "request_summary"] {
+                    if let Some(value) = hit.get(key) {
+                        item[key] = value.clone();
+                    }
+                }
+                Some(item)
             })
             .collect::<Vec<_>>();
         let mut payload = json!({

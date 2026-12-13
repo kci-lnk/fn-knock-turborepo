@@ -569,6 +569,34 @@ fn verify_stream_auth_unavailable_response() -> VerifyStreamAuthResponse {
     }
 }
 
+fn bridge_link(context: &AuthContext) -> Option<serde_json::Value> {
+    let get = |key: &str| {
+        context
+            .extra_headers
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case(key))?
+            .values
+            .first()
+    };
+    let id = get("x-fn-knock-trace-id")?;
+    if !crate::trace_id::is_valid_trace_id(id) {
+        return None;
+    }
+    Some(
+        serde_json::json!({"trace_id":id,"method":get("x-fn-knock-method"),"ip":context.client_ip,"host":context.forwarded_host,"path":context.path}),
+    )
+}
+
+async fn with_request_link<F: std::future::Future>(
+    link: Option<serde_json::Value>,
+    future: F,
+) -> F::Output {
+    match link {
+        Some(value) => crate::trace_id::REQUEST_LINK.scope(value, future).await,
+        None => future.await,
+    }
+}
+
 async fn handle_bridge_message(
     state: AppState,
     message: AuthBridgeEnvelope,
@@ -577,12 +605,20 @@ async fn handle_bridge_message(
     let payload = match message.payload? {
         auth_bridge_envelope::Payload::VerifyAuthRequest(request) => {
             auth_bridge_envelope::Payload::VerifyAuthResponse(
-                handle_verify_auth(state, request).await,
+                with_request_link(
+                    request.context.as_ref().and_then(bridge_link),
+                    handle_verify_auth(state, request),
+                )
+                .await,
             )
         }
         auth_bridge_envelope::Payload::PreflightAuthRequest(request) => {
             auth_bridge_envelope::Payload::PreflightAuthResponse(
-                handle_preflight_auth(state, request).await,
+                with_request_link(
+                    request.context.as_ref().and_then(bridge_link),
+                    handle_preflight_auth(state, request),
+                )
+                .await,
             )
         }
         auth_bridge_envelope::Payload::VerifyStreamAuthRequest(request) => {
@@ -592,7 +628,11 @@ async fn handle_bridge_message(
         }
         auth_bridge_envelope::Payload::AuthorizeHttpRequest(request) => {
             auth_bridge_envelope::Payload::AuthorizeHttpResponse(
-                handle_authorize_http(state, request).await,
+                with_request_link(
+                    request.context.as_ref().and_then(bridge_link),
+                    handle_authorize_http(state, request),
+                )
+                .await,
             )
         }
         _ => return None,

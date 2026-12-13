@@ -606,6 +606,11 @@ pub(crate) fn build_openapi_document() -> Value {
         Some({
             let mut parameters = gateway_log_entries_parameters;
             if let Some(items) = parameters.as_array_mut() {
+                for name in ["start_at", "end_at"] {
+                    items.push(json!({"name":name,"in":"query","required":false,"schema":{"type":"string","format":"date-time"},"description":"Inclusive context boundary. Supply both timestamps and client_ip, maximum span 2 hours."}));
+                }
+            }
+            if let Some(items) = parameters.as_array_mut() {
                 items.push(json!({"name":"sort","in":"query","required":false,"schema":{"type":"string","enum":["time"]}}));
                 items.push(json!({"name":"client_ip","in":"query","required":false,"schema":{"type":"string"},"description":"Exact client IP, or unknown for missing client IP"}));
             }

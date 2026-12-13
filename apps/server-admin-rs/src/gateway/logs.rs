@@ -37,6 +37,8 @@ fn gateway_logs_text(translator: &Translator, key: &str) -> String {
 
 #[derive(Clone, Default, Deserialize)]
 struct GatewayLogQuery {
+    start_at: Option<String>,
+    end_at: Option<String>,
     date: Option<String>,
     from: Option<String>,
     to: Option<String>,
@@ -287,9 +289,15 @@ async fn dates(State(state): State<AppState>) -> Response {
 }
 
 #[utoipa::path(get, path = "/api/admin/gateway-logs/entries", tag = "gateway-logs", operation_id = "get_api_admin_gateway_logs_entries", responses((status = 200, description = "Gateway log entries"), (status = 409, description = "Log cursor expired; refresh the log list")))]
-async fn entries(State(state): State<AppState>, Query(query): Query<GatewayLogQuery>) -> Response {
+async fn entries(
+    State(state): State<AppState>,
+    Query(mut query): Query<GatewayLogQuery>,
+) -> Response {
     let translator = Translator::from_state(&state).await;
     if let Err(error) = range::validate(&query) {
+        return response::error(StatusCode::BAD_REQUEST, error.to_string());
+    }
+    if let Err(error) = range::apply_context_window(&mut query) {
         return response::error(StatusCode::BAD_REQUEST, error.to_string());
     }
     if query.sort.as_deref().is_some_and(|sort| sort != "time") {
@@ -307,6 +315,7 @@ async fn entries(State(state): State<AppState>, Query(query): Query<GatewayLogQu
         return response::error(StatusCode::BAD_REQUEST, "invalid client_ip");
     }
     let waf_status = normalize_waf_status_filter(query.waf_status.as_deref());
+    let context_window = query.start_at.is_some();
     let result = if let Some(trace_id) = trace_id {
         find_gateway_log_entry(&state, trace_id).await
     } else if waf_status.is_some()
@@ -337,6 +346,12 @@ async fn entries(State(state): State<AppState>, Query(query): Query<GatewayLogQu
     };
 
     match result {
+        Err(error) if context_window && error.to_string().contains("invalid from date") => {
+            response::error(
+                StatusCode::NOT_IMPLEMENTED,
+                gateway_logs_text(&translator, "readEntriesFailed"),
+            )
+        }
         Ok(data) => response::ok(hydrate_entries_response(data)).into_response(),
         Err(error) => {
             tracing::warn!(%error, "failed to read gateway log entries");
@@ -1456,6 +1471,8 @@ mod tests {
             waf_status: Some("has_waf".to_string()),
             client_ip: None,
             sort: None,
+            start_at: None,
+            end_at: None,
             from: None,
             to: None,
             order: None,
@@ -1488,6 +1505,8 @@ mod tests {
             trace_id: None,
             client_ip: None,
             sort: None,
+            start_at: None,
+            end_at: None,
             from: None,
             to: None,
             order: None,

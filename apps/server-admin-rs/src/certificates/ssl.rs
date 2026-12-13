@@ -270,6 +270,7 @@ struct SaveCertificateBody {
     cert: String,
     key: String,
     activate: Option<bool>,
+    expected_active_id: Option<String>,
 }
 
 #[derive(Deserialize)]

@@ -303,8 +303,8 @@ export const configProxyApi = {
     });
     return res.data;
   },
-  async setSSL(ssl: SSLConfig): Promise<void> {
-    await apiClient.post("/ssl/certificates", ssl);
+  async setSSL(ssl: SSLConfig): Promise<ApiContractComponents["schemas"]["SslCertificateSaveData"]> {
+    return (await apiClient.post("/ssl/certificates", ssl)).data.data;
   },
   async deleteSSL(): Promise<void> {
     await apiClient.delete("/ssl");

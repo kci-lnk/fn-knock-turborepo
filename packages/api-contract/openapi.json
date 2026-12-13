@@ -129,6 +129,12 @@
             "minItems": 1,
             "type": "array"
           },
+          "expectedActiveId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "fileOutput": {
             "oneOf": [
               {
@@ -901,6 +907,12 @@
       },
       "AcmeJobData": {
         "properties": {
+          "activationResult": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "applicationId": {
             "type": [
               "string",
@@ -1022,6 +1034,12 @@
       },
       "AcmeLatestJobData": {
         "properties": {
+          "activationResult": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -7112,6 +7130,12 @@
             "description": "Provider-specific DDNS configuration; may contain credentials",
             "type": "object",
             "writeOnly": true
+          },
+          "enable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -22379,6 +22403,12 @@
             "minLength": 1,
             "type": "string"
           },
+          "expected_active_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "可选的证书库标识符。提供时更新同一条目；省略时会根据证书内容复用或创建标识符。",
             "type": [
@@ -22444,6 +22474,12 @@
       "SslCertificateSaveData": {
         "description": "成功保存证书库条目后返回的稳定标识符。",
         "properties": {
+          "activation_result": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "已保存或更新的证书库条目标识符。",
             "minLength": 1,

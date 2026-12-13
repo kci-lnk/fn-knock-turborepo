@@ -86,12 +86,18 @@ export function useAcmeCertificateController() {
         }
 
         if (!opts?.preserveSelection && !selectedJobId.value) {
-          const latestFailedJob = data.applications.find(
-            (application) => application.latestJob?.status === "failed",
-          );
-          if (latestFailedJob?.latestJob?.id) {
-            await selectJob(latestFailedJob.latestJob.id, false);
-          }
+          const recent = data.applications
+            .filter(
+              ({ latestJob, library }) =>
+                latestJob?.status === "failed" ||
+                latestJob?.activationResult === "superseded" ||
+                (library.isActive && latestJob?.activationResult),
+            )
+            .map(({ latestJob }) => latestJob)
+            .sort((a, b) =>
+              (b?.createdAt ?? "").localeCompare(a?.createdAt ?? ""),
+            )[0];
+          if (recent?.id) await selectJob(recent.id, false);
         }
       },
       {

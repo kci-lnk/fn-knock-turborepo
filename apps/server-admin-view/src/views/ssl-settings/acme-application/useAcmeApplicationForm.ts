@@ -183,7 +183,7 @@ export const useAcmeApplicationForm = (
     emit("update:open", nextOpen);
   };
 
-  const submit = (submitNow: boolean) => {
+  const submit = (submitNow: boolean, expectedActiveId?: string) => {
     if (!canSubmit.value) return;
     emit("submit", {
       name: name.value.trim() || undefined,
@@ -196,6 +196,7 @@ export const useAcmeApplicationForm = (
         directory: fileOutputDirectory.value.trim(),
       },
       submitNow,
+      ...(submitNow && expectedActiveId !== undefined && { expectedActiveId }),
     });
   };
 

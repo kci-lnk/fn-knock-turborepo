@@ -33,6 +33,8 @@ const {
   deletingTargetId,
   enableFieldEditing,
   enabled,
+  firstSetup,
+  onToggleEnabled,
   extraTargets,
   fieldVisibility,
   formatOptionLabel,
@@ -160,7 +162,8 @@ const {
           enabled ? t("admin.ddns.enabled") : t("admin.ddns.disabled")
         }}</span>
         <Switch
-          v-model="enabled"
+          :model-value="enabled"
+          @update:model-value="onToggleEnabled"
           :aria-label="t('admin.ddns.enabled')"
           :disabled="isEnabledSwitchDisabled"
         />
@@ -183,6 +186,8 @@ const {
     />
 
     <DDNSPrimaryConfigCard
+      :enabled="enabled"
+      :first-setup="firstSetup"
       :update-proxy="updateProxy"
       :configured="hasProviderConfig"
       :configured-network-interface="configuredNetworkInterface"

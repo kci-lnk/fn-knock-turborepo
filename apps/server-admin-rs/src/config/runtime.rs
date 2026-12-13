@@ -34,6 +34,7 @@ pub(crate) use firewall_ports::*;
 pub(crate) use fnos_connect_waf::start_fnos_connect_waf_reconciler;
 pub(crate) use fnos_connect_waf::{fnos_connect_waf_routes, normalize_fnos_connect_waf};
 use fnos_network::*;
+pub(crate) use handlers::enable_auto_https;
 use handlers::*;
 use migrations::*;
 pub(crate) use runtime_apply::*;

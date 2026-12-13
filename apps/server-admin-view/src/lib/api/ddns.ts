@@ -131,9 +131,11 @@ export const DDNSAPI = {
   async saveConfig(
     provider: string,
     config: Record<string, string>,
+    enable = false,
   ): Promise<void> {
     const payload = {
       config,
+      ...(enable && { enable }),
     } satisfies DdnsConfigBody;
     await apiClient.post(
       `/ddns/config/${encodeURIComponent(provider)}`,

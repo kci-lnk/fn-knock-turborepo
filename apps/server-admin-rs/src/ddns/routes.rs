@@ -144,6 +144,7 @@ struct ProviderBody {
 
 #[derive(Deserialize)]
 struct ConfigBody {
+    enable: Option<bool>,
     config: HashMap<String, String>,
 }
 
@@ -674,6 +675,12 @@ async fn save_config(
     Json(body): Json<ConfigBody>,
 ) -> Response {
     match save_primary_config(&state, &provider, body.config).await {
+        Ok(()) if body.enable == Some(true) => {
+            if let Err(error) = set_primary_provider(&state, &provider).await {
+                return ddns_error_response_from_state(&state, error).await;
+            }
+            toggle(State(state), Json(ToggleBody { enabled: true })).await
+        }
         Ok(()) => response::success_empty().into_response(),
         Err(error) => ddns_error_response_from_state(&state, error).await,
     }

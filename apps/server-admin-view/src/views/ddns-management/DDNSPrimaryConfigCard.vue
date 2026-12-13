@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import DDNSUpdateProxyModeField from "./DDNSUpdateProxyModeField.vue";
 import type { DDNSUpdateProxy } from "./ddns-proxy-model";
+import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   ChevronDown,
@@ -40,7 +41,9 @@ import type {
 import DDNSAddressSourceFields from "./DDNSAddressSourceFields.vue";
 import DDNSProviderCredentialsFields from "./DDNSProviderCredentialsFields.vue";
 
-defineProps<{
+const props = defineProps<{
+  firstSetup: boolean;
+  enabled: boolean;
   updateProxy: DDNSUpdateProxy;
   configured: boolean;
   configuredNetworkInterface: string;
@@ -95,11 +98,18 @@ const emit = defineEmits<{
   cancel: [];
   clearPrimaryConfig: [collapse: () => void];
   providerChange: [provider: string];
-  save: [];
+  save: [enable?: boolean];
   test: [];
 }>();
 
 const { t } = useI18n();
+const offerEnable = computed(() => !props.enabled && props.isDirty);
+const secondaryLabel = computed(() =>
+  props.firstSetup ? t("admin.ddns.saveOnly") : t("admin.ddns.saveEnable"),
+);
+const primaryLabel = computed(() =>
+  props.firstSetup ? t("admin.ddns.saveEnable") : t("common.save"),
+);
 </script>
 
 <template>
@@ -243,7 +253,7 @@ const { t } = useI18n();
                 :disabled="
                   isClearingPrimaryConfig ||
                   !selectedProvider ||
-                  !hasSavedProviderConfig
+                  (!hasSavedProviderConfig && !offerEnable)
                 "
               >
                 <Ellipsis class="h-4 w-4 sm:hidden" />
@@ -254,6 +264,13 @@ const { t } = useI18n();
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" class="w-48">
+              <DropdownMenuItem
+                v-if="offerEnable"
+                :disabled="isSaving || isTesting"
+                @click="emit('test')"
+              >
+                {{ t("admin.ddns.saveAndUpdate") }}
+              </DropdownMenuItem>
               <DropdownMenuItem
                 variant="destructive"
                 :disabled="isClearingPrimaryConfig || !hasSavedProviderConfig"
@@ -280,38 +297,36 @@ const { t } = useI18n();
             v-if="isDirty"
             variant="outline"
             :disabled="isSaving || isTesting || !selectedProvider"
-            :aria-label="isSaving ? t('admin.ddns.saving') : t('common.save')"
-            :title="isSaving ? t('admin.ddns.saving') : t('common.save')"
-            @click="emit('save')"
+            @click="emit('save', offerEnable && !firstSetup)"
             class="h-10 w-full gap-2 px-3 sm:h-9 sm:w-auto sm:min-w-[88px] sm:px-4"
           >
             <RefreshCw v-if="isSaving" class="h-4 w-4 shrink-0 animate-spin" />
             <Save v-else class="h-4 w-4 shrink-0" />
-            {{ isSaving ? t("admin.ddns.saving") : t("common.save") }}
+            {{
+              isSaving
+                ? t("admin.ddns.saving")
+                : offerEnable
+                  ? secondaryLabel
+                  : t("common.save")
+            }}
           </Button>
           <Button
             :disabled="isTesting || isSaving || !selectedProvider"
-            :aria-label="
-              isTesting
-                ? t('admin.ddns.updating')
-                : t('admin.ddns.saveAndUpdate')
-            "
-            :title="
-              isTesting
-                ? t('admin.ddns.updating')
-                : t('admin.ddns.saveAndUpdate')
-            "
-            @click="emit('test')"
+            @click="offerEnable ? emit('save', firstSetup) : emit('test')"
             class="col-span-2 h-10 w-full gap-2 px-4 shadow-sm sm:col-auto sm:h-9 sm:w-auto sm:min-w-[100px]"
           >
+            <Save v-if="offerEnable && !isSaving" class="h-4 w-4 shrink-0" />
             <RefreshCw
+              v-else
               class="h-4 w-4 shrink-0"
-              :class="isTesting ? 'animate-spin' : ''"
+              :class="{ 'animate-spin': isTesting || isSaving }"
             />
             {{
               isTesting
                 ? t("admin.ddns.updating")
-                : t("admin.ddns.saveAndUpdate")
+                : offerEnable
+                  ? primaryLabel
+                  : t("admin.ddns.saveAndUpdate")
             }}
           </Button>
         </template>
@@ -333,38 +348,36 @@ const { t } = useI18n();
             v-if="isDirty"
             variant="outline"
             :disabled="isSaving || isTesting || !selectedProvider"
-            :aria-label="isSaving ? t('admin.ddns.saving') : t('common.save')"
-            :title="isSaving ? t('admin.ddns.saving') : t('common.save')"
-            @click="emit('save')"
+            @click="emit('save', offerEnable && !firstSetup)"
             class="h-10 min-w-0 flex-1 gap-2 border-white/20 bg-transparent px-3 text-white hover:bg-white/10 hover:text-white sm:h-9 sm:min-w-[5.65rem] sm:flex-none sm:px-[1.15rem]"
           >
             <RefreshCw v-if="isSaving" class="h-4 w-4 shrink-0 animate-spin" />
             <Save v-else class="h-4 w-4 shrink-0" />
-            {{ isSaving ? t("admin.ddns.saving") : t("common.save") }}
+            {{
+              isSaving
+                ? t("admin.ddns.saving")
+                : offerEnable
+                  ? secondaryLabel
+                  : t("common.save")
+            }}
           </Button>
           <Button
             :disabled="isTesting || isSaving || !selectedProvider"
-            :aria-label="
-              isTesting
-                ? t('admin.ddns.updating')
-                : t('admin.ddns.saveAndUpdate')
-            "
-            :title="
-              isTesting
-                ? t('admin.ddns.updating')
-                : t('admin.ddns.saveAndUpdate')
-            "
-            @click="emit('test')"
+            @click="offerEnable ? emit('save', firstSetup) : emit('test')"
             class="h-10 w-full basis-full gap-2 px-4 shadow-sm sm:h-9 sm:w-auto sm:min-w-[5.65rem] sm:basis-auto sm:px-[1.15rem]"
           >
+            <Save v-if="offerEnable && !isSaving" class="h-4 w-4 shrink-0" />
             <RefreshCw
+              v-else
               class="h-4 w-4 shrink-0"
-              :class="isTesting ? 'animate-spin' : ''"
+              :class="{ 'animate-spin': isTesting || isSaving }"
             />
             {{
               isTesting
                 ? t("admin.ddns.updating")
-                : t("admin.ddns.saveAndUpdate")
+                : offerEnable
+                  ? primaryLabel
+                  : t("admin.ddns.saveAndUpdate")
             }}
           </Button>
         </template>

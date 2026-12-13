@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import AcmeApplicationDialog from "./AcmeApplicationDialog.vue";
+import CertificateActivationResult from "./CertificateActivationResult.vue";
 import AcmeJobPanel from "./AcmeJobPanel.vue";
 import type { AcmeCertificateController } from "./acme-certificate-contract";
 
@@ -43,7 +44,12 @@ const {
 </script>
 
 <template>
-<AcmeJobPanel
+    <CertificateActivationResult
+      v-if="job?.status === 'succeeded'"
+      :key="job.id"
+      :result="job.activationResult"
+    />
+    <AcmeJobPanel
       v-if="job"
       :job="job"
       :logs="logs"

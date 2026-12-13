@@ -81,10 +81,24 @@ pub(super) async fn save_ssl_certificate(
     input: SaveCertificateBody,
     activate: bool,
 ) -> anyhow::Result<Value> {
-    let _guard = state.gateway.ssl_update_lock.lock().await;
+    let guard = state.gateway.ssl_update_lock.lock().await;
+    save_ssl_certificate_locked(state, input, activate, &guard).await
+}
+
+async fn save_ssl_certificate_locked(
+    state: &AppState,
+    input: SaveCertificateBody,
+    activate: bool,
+    _guard: &tokio::sync::MutexGuard<'_, ()>,
+) -> anyhow::Result<Value> {
     validate_ssl_cert(&input.cert, &input.key)?;
     let mut config = state.storage.store.get_config().await?;
     let ssl = normalize_ssl_config(config.get("ssl"));
+    let activate = activate
+        && input
+            .expected_active_id
+            .as_deref()
+            .is_none_or(|id| ssl["active_cert_id"] == id);
     let mut certificates = ssl
         .get("certificates")
         .and_then(Value::as_array)
@@ -115,6 +129,21 @@ pub(super) async fn save_ssl_certificate(
         .cloned();
     let now = now_node_iso();
     let source = normalize_certificate_source(input.source.as_deref());
+    // A manual re-import of identical material must not detach the certificate
+    // from the ACME application or external binding that manages its renewal.
+    if source == "manual"
+        && let Some(managed) = existing.as_ref()
+        && matches!(managed["source"].as_str(), Some("acme" | "external"))
+        && managed["cert"] == cert
+        && managed["key"] == key
+    {
+        if activate && ssl["active_cert_id"] != id {
+            config["ssl"] = mirror_active_ssl_certificate(&ssl, Some(&id));
+            state.storage.store.save_config(&config).await?;
+            crate::fnos_certificate_sync::notify_certificate_library_changed(state);
+        }
+        return Ok(managed.clone());
+    }
     if source == "acme" {
         reject_acme_external_domain_conflict(&certificates, &cert)?;
     }
@@ -199,6 +228,7 @@ pub(super) async fn save_ssl_certificate(
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn save_acme_certificate_to_library(
     state: &AppState,
+    guard: &tokio::sync::MutexGuard<'_, ()>,
     id: Option<&str>,
     label: Option<&str>,
     primary_domain: &str,
@@ -226,7 +256,7 @@ pub(crate) async fn save_acme_certificate_to_library(
             });
     }
 
-    save_ssl_certificate(
+    save_ssl_certificate_locked(
         state,
         SaveCertificateBody {
             id: resolved_id,
@@ -241,8 +271,10 @@ pub(crate) async fn save_acme_certificate_to_library(
             cert: cert.to_string(),
             key: key.to_string(),
             activate: Some(activate),
+            expected_active_id: None,
         },
         activate,
+        guard,
     )
     .await
 }

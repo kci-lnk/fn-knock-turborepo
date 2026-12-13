@@ -124,6 +124,7 @@ pub(super) fn normalize_acme_job(value: Value) -> Option<Value> {
     };
     let mut object = Map::new();
     object.insert("id".to_string(), json!(id));
+    insert_optional_string(&mut object, "activationResult", raw.get("activationResult"));
     insert_optional_string(&mut object, "applicationId", raw.get("applicationId"));
     object.insert("domains".to_string(), json!(domains));
     object.insert("method".to_string(), json!(method));

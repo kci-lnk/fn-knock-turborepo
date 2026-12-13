@@ -7,6 +7,7 @@ import {
   type AcmeApplicationRecord,
   type AcmeDnsProvider,
 } from "../src/lib/api/acme";
+import { ConfigAPI } from "../src/lib/api/config";
 import { DDNSAPI, type DDNSTargetDetailPayload } from "../src/lib/api/ddns";
 import { useDnsCredentialTransfer } from "../src/composables/useDnsCredentialTransfer";
 import { useDDNSResourceLoading } from "../src/views/ddns-management/useDDNSResourceLoading";
@@ -322,6 +323,32 @@ const dialogStubs = {
   DialogDescription: { template: "<p><slot /></p>" },
 };
 
+describe("ACME activation choices", () => {
+  it.each(["", "current"])("submits the observed active ID only when enabled (%s)", async (activeCertId) => {
+    mockTargets([]);
+    vi.spyOn(ConfigAPI, "getSSLStatus").mockResolvedValue({
+      certificates: [],
+      activeCertId,
+    } as Awaited<ReturnType<typeof ConfigAPI.getSSLStatus>>);
+    const wrapper = mount(AcmeApplicationDialog, {
+      props: { open: true, mode: "create", initialValue: application(), dnsProviders: [acmeProvider] },
+      global: { plugins: [i18n()], stubs: { ...dialogStubs, AcmeFileOutputSettings: true } },
+    });
+    wrappers.push(wrapper);
+    await flushPromises();
+    const submit = () => wrapper.findAll("button").find(button =>
+      ["Request and enable", "Save and apply"].includes(button.text()))!;
+    expect(submit().text()).toBe(activeCertId ? "Save and apply" : "Request and enable");
+    await submit().trigger("click");
+    await wrapper.findAll('[role="switch"]').at(-1)!.trigger("click");
+    await submit().trigger("click");
+    const requests = wrapper.emitted<[{ expectedActiveId?: string }]>("submit")!;
+    expect(requests.map(([body]) => body.expectedActiveId)).toEqual(
+      activeCertId ? [undefined, activeCertId] : ["", undefined],
+    );
+  });
+});
+
 describe("credential fill entry points", () => {
   it("asks the user to reselect when a fill leaves only a different source", async () => {
     mockTargets([
@@ -553,6 +580,9 @@ describe("credential fill entry points", () => {
     "fills ACME fields from an extra $name target without submitting",
     async ({ providerId, acme, sourceConfig }) => {
       mockTargets([{ ...target("extra", providerId), config: sourceConfig }]);
+      vi.spyOn(ConfigAPI, "getSSLStatus").mockResolvedValue({
+        certificates: [],
+      } as Awaited<ReturnType<typeof ConfigAPI.getSSLStatus>>);
       const create = vi.spyOn(AcmeAPI, "createApplication");
       const update = vi.spyOn(AcmeAPI, "updateApplication");
       const wrapper = mount(AcmeApplicationDialog, {

@@ -325,6 +325,7 @@ pub(super) fn build_ca_issue_certificate_body(
         cert,
         key,
         activate: Some(true),
+        expected_active_id: None,
     }
 }
 
@@ -335,6 +336,7 @@ pub(super) async fn save_certificate(
 ) -> Response {
     let translator = Translator::from_state(&state).await;
     let activate = body.activate != Some(false);
+    let expected = body.expected_active_id.clone().filter(|_| activate);
     if let Err(message) = validate_ssl_cert_for_response(&body.cert, &body.key, &translator) {
         return response::error(StatusCode::BAD_REQUEST, message);
     }
@@ -371,8 +373,13 @@ pub(super) async fn save_certificate(
                     ssl_gateway_error(&translator, &error.to_string()),
                 );
             }
-            response::ok(json!({ "id": saved.get("id").and_then(Value::as_str).unwrap_or("") }))
-                .into_response()
+            let id = saved["id"].as_str().unwrap_or_default();
+            let mut data = json!({ "id": id });
+            if let Some(expected) = expected {
+                data["activation_result"] =
+                    json!(finish_activation(&state, id, &expected, &translator).await);
+            }
+            response::ok(data).into_response()
         }
         Err(error) => response::error(
             StatusCode::BAD_REQUEST,

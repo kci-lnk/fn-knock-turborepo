@@ -292,6 +292,7 @@ export const useDDNSManagementPage = () => {
     logLines,
     logs,
     onClearLogs,
+    onToggleEnabled,
     refresh: refreshPolling,
     start: startPolling,
     stop: stopPolling,
@@ -301,7 +302,7 @@ export const useDDNSManagementPage = () => {
     isPrimaryConfigDirty,
   });
   const isEnabledSwitchDisabled = computed(
-    () => isTogglingEnabled.value || isLoading.value,
+    () => isTogglingEnabled.value || isLoading.value || isSaving.value || isTesting.value,
   );
   const isSubdomainMode = computed(() =>
     isAnySubdomainRoutingMode(configStore.config),
@@ -531,6 +532,7 @@ export const useDDNSManagementPage = () => {
     deletingTargetId,
     enableFieldEditing,
     enabled,
+    firstSetup: computed(() => !savedProvider.value && !extraTargets.value.length),
     extraTargets,
     fieldVisibility,
     formatOptionLabel,
@@ -573,6 +575,7 @@ export const useDDNSManagementPage = () => {
     logs,
     onCancelPrimaryConfigEdit,
     onClearLogs,
+    onToggleEnabled,
     onDeleteExtraTarget,
     onProviderChange,
     onSaveConfig,

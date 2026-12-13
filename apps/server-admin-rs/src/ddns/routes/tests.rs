@@ -3988,3 +3988,33 @@ async fn changed_config_resets_runtime_before_write_and_stops_when_reset_fails()
 
 #[path = "update_proxy_tests.rs"]
 mod update_proxy_tests;
+
+#[tokio::test]
+async fn only_explicit_enable_selects_the_provider_and_starts_ddns() {
+    let (_directory, state) = ddns_test_state().await;
+    // Cancel background checks before they can contact a DNS service.
+    state.shutdown.cancel();
+    for enable in [None, Some(false), Some(true)] {
+        let response = save_config(
+            State(state.clone()),
+            Path("cloudflare".to_string()),
+            Json(ConfigBody {
+                enable,
+                config: HashMap::from([
+                    ("domain".into(), "test.example.com".into()),
+                    ("api_token".into(), "test".into()),
+                    ("zone_id".into(), "test".into()),
+                ]),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let status = build_ddns_status(&state, &Translator::new("en"))
+            .await
+            .unwrap();
+        assert_eq!(status["enabled"], enable == Some(true));
+        if enable == Some(true) {
+            assert_eq!(status["provider"], "cloudflare");
+        }
+    }
+}

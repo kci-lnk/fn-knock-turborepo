@@ -361,6 +361,24 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn redirect_retries_after_an_occupied_port_is_released() {
+        let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let manager = AutoHttpsRedirectManager {
+            configured_listen_host: "127.0.0.1".into(),
+            listen_port: occupied.local_addr().unwrap().port(),
+            ..AutoHttpsRedirectManager::new()
+        };
+        let failed = manager.apply_config(true).await;
+        assert_eq!(failed["status"], "error");
+        assert_eq!(failed["last_error"], LISTEN_EADDRINUSE_ERROR);
+        drop(occupied);
+        let retried = manager.apply_config(true).await;
+        assert_eq!(retried["status"], "active");
+        assert!(retried["last_error"].is_null());
+        manager.apply_config(false).await;
+    }
+
     #[test]
     fn strips_default_http_port_like_node() {
         assert_eq!(normalize_request_host("example.com:80"), "example.com");

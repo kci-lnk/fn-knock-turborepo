@@ -2556,3 +2556,81 @@ async fn forced_acme_stop_terminates_the_owned_process_group() {
     }
     assert!(!crate::unix::process_exists(descendant_pid));
 }
+
+#[tokio::test]
+async fn first_issue_respects_the_selection_at_commit_time() {
+    let Some((cert, key)) = generate_acme_test_cert_pair("first.example.test") else {
+        if cfg!(windows) {
+            return;
+        }
+        panic!("openssl is required for the first issuance test");
+    };
+    let (_directory, state) = acme_test_state().await;
+    let t = Translator::new("en");
+    let mut application = test_application("first", &["first.example.test"]);
+    save_acme_issued_certificate(
+        &state,
+        "first",
+        "first.example.test",
+        &cert,
+        &key,
+        ssl::parse_cert_info(&cert).unwrap(),
+    )
+    .await
+    .unwrap();
+
+    application["expectedActiveId"] = json!("");
+    let first = prepare_acme_library_after_issue(&state, &application, &t)
+        .await
+        .unwrap();
+    assert!(first.should_sync_gateway);
+    assert_eq!(
+        first.next_config["ssl"]["active_cert_id"],
+        first.next_config["ssl"]["certificates"][0]["id"]
+    );
+    let other =
+        test_managed_certificate("other", "manual", None, "other.example.test", &cert, &key);
+    save_test_ssl_config(
+        &state,
+        json!({"certificates": [other], "active_cert_id": "other"}),
+    )
+    .await;
+    let stale = prepare_acme_library_after_issue(&state, &application, &t)
+        .await
+        .unwrap();
+    assert!(!stale.should_sync_gateway);
+    assert_eq!(stale.next_config["ssl"]["active_cert_id"], "other");
+    let id = stale.next_config["ssl"]["certificates"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        ssl::finish_activation(&state, &id, "", &t).await,
+        "superseded"
+    );
+
+    // The one-off instruction must never be part of the stored application
+    // reloaded by a later renewal, even when the active ID would match.
+    application["expectedActiveId"] = json!("other");
+    write_acme_applications(&state, &[application.clone()])
+        .await
+        .unwrap();
+    let renewal = read_acme_applications(&state).await.unwrap().remove(0);
+    assert!(renewal.get("expectedActiveId").is_none());
+    assert_eq!(renewal["renewEnabled"], true);
+    let inactive = prepare_acme_library_after_issue(&state, &renewal, &t)
+        .await
+        .unwrap();
+    assert!(!inactive.should_sync_gateway);
+    assert_eq!(inactive.next_config["ssl"]["active_cert_id"], "other");
+
+    let explicit = prepare_acme_library_after_issue(&state, &application, &t)
+        .await
+        .unwrap();
+    assert!(explicit.should_sync_gateway);
+    assert_eq!(explicit.next_config["ssl"]["active_cert_id"], id);
+    assert_eq!(
+        ssl::finish_activation(&state, &id, "other", &t).await,
+        "deployed"
+    );
+}

@@ -218,6 +218,18 @@ pub(super) async fn save_acme_certificate_to_library_by_application(
     override_label: Option<&str>,
     t: &Translator,
 ) -> anyhow::Result<Value> {
+    let guard = state.gateway.ssl_update_lock.lock().await;
+    save_acme_certificate_locked(state, application, activate, override_label, t, &guard).await
+}
+
+pub(super) async fn save_acme_certificate_locked(
+    state: &AppState,
+    application: &Value,
+    activate: bool,
+    override_label: Option<&str>,
+    t: &Translator,
+    guard: &tokio::sync::MutexGuard<'_, ()>,
+) -> anyhow::Result<Value> {
     let application_id = application
         .get("id")
         .and_then(Value::as_str)
@@ -249,6 +261,7 @@ pub(super) async fn save_acme_certificate_to_library_by_application(
         .unwrap_or(primary_domain);
     let saved = ssl::save_acme_certificate_to_library(
         state,
+        guard,
         existing_id,
         override_label.or(Some(fallback_label)),
         primary_domain,
@@ -513,6 +526,7 @@ pub(super) fn build_latest_job_summary(application: &Value, latest_job: Option<&
                 .unwrap_or(Value::Null),
         );
         insert_optional_string(&mut object, "message", job.get("message"));
+        insert_optional_string(&mut object, "activationResult", job.get("activationResult"));
         return Value::Object(object);
     }
 

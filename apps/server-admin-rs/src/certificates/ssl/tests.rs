@@ -572,3 +572,53 @@ fn builds_ca_server_cert_config_with_dns_and_ip_sans() {
 fn cleans_openssl_dn_value_newlines() {
     assert_eq!(openssl_dn_value("example\n.test\r"), "example.test");
 }
+
+#[tokio::test]
+async fn manual_reimport_preserves_acme_renewal_link_and_redirect_settings() {
+    let Some((cert, key)) = generate_test_cert_pair("managed.example.test") else {
+        if cfg!(windows) {
+            return;
+        }
+        panic!("openssl is required for the managed certificate test");
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = {
+        let _env = crate::test_support::EnvGuard::new(&[]);
+        crate::settings::Settings::from_env()
+    };
+    settings.data_dir = dir.path().join("data");
+    settings.gateway_config_dir = dir.path().join("gateway");
+    settings.sqlite_path = dir.path().join("test.sqlite3");
+    settings.internal_rpc_token = "reimport-test".to_string();
+    let state = AppState::new(settings).await.unwrap();
+    let mut config = state.storage.store.get_config().await.unwrap();
+    config["auto_https"] = json!({"enabled": false});
+    config["ssl"] = json!({"certificates": [{
+        "id": "managed", "label": "My ACME certificate", "source": "acme",
+        "source_ref_id": "application-1", "primary_domain": "managed.example.test",
+        "cert": cert, "key": key
+    }]});
+    state.storage.store.save_config(&config).await.unwrap();
+
+    for activate in [false, true] {
+        let body = serde_json::from_value(json!({
+            "cert": cert, "key": key, "source": "manual", "label": "Upload",
+            "activate": activate
+        }))
+        .unwrap();
+        let saved = save_ssl_certificate(&state, body, activate).await.unwrap();
+        assert_eq!(saved["id"], "managed");
+        let current = state.storage.store.get_config().await.unwrap();
+        if !activate {
+            assert_eq!(current["ssl"], config["ssl"]);
+        }
+        let ssl = normalize_ssl_config(current.get("ssl"));
+        assert_eq!(ssl["certificates"].as_array().unwrap().len(), 1);
+        let entry = &ssl["certificates"][0];
+        assert_eq!(entry["source"], "acme");
+        assert_eq!(entry["source_ref_id"], "application-1");
+        assert_eq!(entry["label"], "My ACME certificate");
+        assert_eq!(ssl["active_cert_id"], if activate { "managed" } else { "" });
+        assert_eq!(current["auto_https"]["enabled"], false);
+    }
+}

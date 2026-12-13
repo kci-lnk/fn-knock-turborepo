@@ -1,4 +1,4 @@
-import { computed, ref, watch, type Ref } from "vue";
+import { computed, ref, type Ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "@admin-shared/utils/toast";
 import { formatDateTimeSafe } from "@admin-shared/utils/formatDateTimeSafe";
@@ -29,7 +29,6 @@ export const useDDNSPolling = ({
 }) => {
   const { locale, t } = useI18n();
   const logs = ref<LogEntry[]>([]);
-  let enabledInitialized = false;
 
   const { isPending: isClearingLogs, run: runClearLogs } = useAsyncAction({
     onError: () => {
@@ -60,14 +59,9 @@ export const useDDNSPolling = ({
 
       const status = payload.status;
       applyStatus(status, {
-        syncEnabled: false,
+        syncEnabled: !isTogglingEnabled.value,
         syncProvider: !isPrimaryConfigDirty.value,
       });
-      if (enabledInitialized && status.enabled !== enabled.value) {
-        enabledInitialized = false;
-        enabled.value = status.enabled;
-        enabledInitialized = true;
-      }
     },
     onError: (error) => {
       console.error(
@@ -77,21 +71,16 @@ export const useDDNSPolling = ({
     },
   });
 
-  watch(enabled, async (value) => {
-    if (!enabledInitialized) return;
+  const onToggleEnabled = async (value: boolean) => {
     await runToggleEnabled(() => DDNSAPI.toggle(value), {
       onSuccess: () => {
+        enabled.value = value;
         toast.success(
           value ? t("admin.ddns.enabled") : t("admin.ddns.disabled"),
         );
       },
-      onError: () => {
-        enabledInitialized = false;
-        enabled.value = !value;
-        enabledInitialized = true;
-      },
     });
-  });
+  };
 
   const refresh = () => {
     polling.resetCursor();
@@ -99,12 +88,10 @@ export const useDDNSPolling = ({
   };
 
   const start = () => {
-    enabledInitialized = true;
     polling.start();
   };
 
   const stop = () => {
-    enabledInitialized = false;
     polling.stop();
   };
 
@@ -140,6 +127,7 @@ export const useDDNSPolling = ({
     logLines,
     logs,
     onClearLogs,
+    onToggleEnabled,
     refresh,
     start,
     stop,

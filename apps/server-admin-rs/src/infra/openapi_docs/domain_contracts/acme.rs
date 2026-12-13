@@ -149,6 +149,7 @@ pub(super) struct AcmeApplicationBodyData {
     credentials: Option<HashMap<String, Value>>,
     renew_enabled: Option<bool>,
     submit_now: Option<bool>,
+    expected_active_id: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -200,6 +201,7 @@ pub(super) struct AcmeJobData {
     status: String,
     progress: i64,
     message: Option<String>,
+    activation_result: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -289,6 +291,7 @@ pub(super) struct AcmeDnsProviderData {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AcmeLatestJobData {
+    activation_result: Option<String>,
     id: String,
     status: String,
     trigger: String,

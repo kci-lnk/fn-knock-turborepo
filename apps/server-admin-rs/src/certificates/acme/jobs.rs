@@ -385,7 +385,7 @@ pub(super) async fn update_acme_job(
     Ok(Some(job))
 }
 
-async fn update_running_acme_job(
+pub(super) async fn update_running_acme_job(
     state: &AppState,
     id: &str,
     patch: Value,
@@ -688,6 +688,12 @@ async fn execute_acme_application_job_inner(
         issued_certificate_commit_started = true;
         save_acme_issued_cert_from_fs(&state, &latest_application, &job_id, &t).await?;
         ensure_acme_job_running(&state, &job_id, &t).await?;
+        let mut latest_application = latest_application;
+        if lock["reason"] == "manual_request"
+            && let Some(expected) = application.get("expectedActiveId")
+        {
+            latest_application["expectedActiveId"] = expected.clone();
+        }
         sync_acme_library_after_issue(&state, &latest_application, &job_id, &t).await?;
         if let Some(previous_primary_domain) = previous_issued_certificate
             .as_ref()

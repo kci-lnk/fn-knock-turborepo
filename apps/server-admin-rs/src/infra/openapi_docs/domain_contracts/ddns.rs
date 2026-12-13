@@ -189,6 +189,7 @@ pub(super) struct DdnsConfigData(pub(super) HashMap<String, String>);
 
 #[derive(Serialize, ToSchema)]
 pub(super) struct DdnsConfigBodyData {
+    enable: Option<bool>,
     config: HashMap<String, String>,
 }
 

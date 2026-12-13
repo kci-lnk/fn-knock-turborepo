@@ -12,6 +12,7 @@ pub(super) struct SslCertificateSaveBodyData {
     cert: String,
     key: String,
     activate: Option<bool>,
+    expected_active_id: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -159,6 +160,7 @@ pub(super) struct SslCaStatusData {
 
 #[derive(Serialize, ToSchema)]
 pub(super) struct SslCertificateSaveData {
+    activation_result: Option<String>,
     id: String,
 }
 

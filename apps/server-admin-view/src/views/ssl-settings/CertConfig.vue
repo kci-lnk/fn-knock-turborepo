@@ -90,6 +90,7 @@
       :uncovered-hosts-preview="uncoveredHostsPreview"
     />
 
+    <CertificateActivationResult :result="result" />
     <ConfigCollapsibleCard
       :title="t('admin.certConfig.manualUploadTitle')"
       :configured="manualUploadConfigured"
@@ -111,6 +112,7 @@
             </div>
             <p class="text-sm text-muted-foreground">
               {{ t("admin.certConfig.uploadDescription") }}
+              <span v-if="choice.expectedId === ''">{{ t("admin.certConfig.redirectHint") }}</span>
             </p>
           </div>
 
@@ -150,25 +152,17 @@
           {{ t("admin.certConfig.clear") }}
         </Button>
         <Button
-          variant="outline"
-          :disabled="isSaving || !formData.cert || !formData.key"
-          @click="handleSave(false)"
+          v-for="activate in [!choice.primary, choice.primary]"
+          :key="String(activate)"
+          :variant="activate === choice.primary ? 'default' : 'outline'"
+          :disabled="isSaving || !formData.cert || !formData.key || (activate && !sslStatus)"
+          @click="handleSave(activate)"
         >
           <span
-            v-if="isSaving && pendingSaveMode === 'store'"
-            class="mr-2 h-4 w-4 animate-spin rounded-full border-2 border-background border-t-foreground"
-          ></span>
-          {{ t("admin.certConfig.storeOnly") }}
-        </Button>
-        <Button
-          :disabled="isSaving || !formData.cert || !formData.key"
-          @click="handleSave(true)"
-        >
-          <span
-            v-if="isSaving && pendingSaveMode === 'activate'"
-            class="mr-2 h-4 w-4 animate-spin rounded-full border-2 border-background border-t-foreground"
-          ></span>
-          {{ t("admin.certConfig.saveAndActivate") }}
+            v-if="isSaving && pendingActivation === activate"
+            class="mr-2 h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
+          />
+          {{ activate ? t("admin.certConfig.saveAndActivate") : t("admin.certConfig.storeOnly") }}
         </Button>
       </template>
     </ConfigCollapsibleCard>
@@ -204,7 +198,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   Card,
@@ -217,6 +211,8 @@ import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import ConfigCollapsibleCard from "@admin-shared/components/ConfigCollapsibleCard.vue";
+import CertificateActivationResult from "./CertificateActivationResult.vue";
+import { activationChoice } from "./certificateActivation";
 import CertForm from "@admin-shared/components/ssl/CertForm.vue";
 import {
   extractErrorMessage,
@@ -236,11 +232,13 @@ import { useCertConfigViewModel } from "./useCertConfigViewModel";
 import { useSSLSharedFiles } from "./useSSLSharedFiles";
 
 const sslStatus = ref<SSLStatus | null>(null);
+const choice = computed(() => activationChoice(sslStatus.value, true));
+const result = ref<string>();
 const { t, locale } = useI18n();
 const hasLoadedSSLStatus = ref(false);
 const errorMessage = ref("");
 const formData = ref({ cert: "", key: "" });
-const pendingSaveMode = ref<"store" | "activate" | null>(null);
+const pendingActivation = ref(false);
 const activatingCertificateId = ref<string | null>(null);
 const deletingCertificateId = ref<string | null>(null);
 const pendingDeploymentMode = ref<"single_active" | "multi_sni" | null>(null);
@@ -359,22 +357,22 @@ const {
   translate: (key, params) => (params ? t(key, params) : t(key)),
 });
 
-onMounted(() => {
-  void loadSSLStatus();
-});
+onMounted(loadSSLStatus);
 
 async function loadSSLStatus() {
   await runLoadSSLStatus(async () => {
+    result.value = undefined;
     sslStatus.value = await ConfigAPI.getSSLStatus();
   });
   hasLoadedSSLStatus.value = true;
 }
 
 async function handleSave(activate: boolean) {
-  pendingSaveMode.value = activate ? "activate" : "store";
+  pendingActivation.value = activate;
   errorMessage.value = "";
   await runSaveSSL(async () => {
-    await ConfigAPI.setSSL({
+    const saved = await ConfigAPI.setSSL({
+      expected_active_id: activate ? choice.value.expectedId : undefined,
       label: t("admin.certConfig.manualCertificateLabel"),
       source: "manual",
       cert: formData.value.cert,
@@ -383,13 +381,9 @@ async function handleSave(activate: boolean) {
     });
     formData.value = { cert: "", key: "" };
     await loadSSLStatus();
-    toast.success(
-      activate
-        ? t("admin.certConfig.saveAndActivateSuccess")
-        : t("admin.certConfig.saveToLibrarySuccess"),
-    );
+    result.value = saved.activation_result ?? undefined;
+    if (!activate) toast.success(t("admin.certConfig.saveToLibrarySuccess"));
   });
-  pendingSaveMode.value = null;
 }
 
 function resetManualUploadForm() {

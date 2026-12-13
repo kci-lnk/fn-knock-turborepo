@@ -1,5 +1,45 @@
 use super::*;
 
+/// An empty expected ID means that the user saw no active certificate.
+/// Recheck after the gateway sync, which can converge to a newer selection.
+pub(crate) async fn finish_activation(
+    state: &AppState,
+    id: &str,
+    expected: &str,
+    t: &Translator,
+) -> &'static str {
+    let _guard = state.gateway.ssl_update_lock.lock().await;
+    let Ok(config) = state.storage.store.get_config().await else {
+        return "check_failed";
+    };
+    if id.is_empty()
+        || config
+            .pointer("/ssl/active_cert_id")
+            .and_then(Value::as_str)
+            != Some(id)
+    {
+        return "superseded";
+    }
+    if !expected.is_empty() {
+        return "deployed";
+    }
+    if !crate::runtime_profile::auto_https_available(state) {
+        return "unsupported";
+    }
+    match crate::runtime_config::enable_auto_https(state, t).await {
+        Ok(details)
+            if details.pointer("/runtime/status").and_then(Value::as_str) == Some("active") =>
+        {
+            "active"
+        }
+        Ok(_) => "redirect_failed",
+        Err(error) => {
+            tracing::warn!(%error, "could not persist automatic HTTPS after certificate activation");
+            "redirect_failed"
+        }
+    }
+}
+
 pub(crate) async fn sync_ssl_deployment_to_gateway(
     state: &AppState,
     config: Option<&Value>,

@@ -429,7 +429,7 @@ pub(super) async fn create_application(
             if submit_now {
                 return match start_acme_application_job(
                     state.clone(),
-                    saved.application.clone(),
+                    application_for_job(&saved.application, &body),
                     "manual_request",
                     t.clone(),
                 )
@@ -514,7 +514,7 @@ pub(super) async fn update_application(
             if let Some((job, lock)) = reservation.take() {
                 return match run_reserved_acme_application_job(
                     state.clone(),
-                    saved.application.clone(),
+                    application_for_job(&saved.application, &body),
                     "manual_request",
                     job.clone(),
                     lock.clone(),
@@ -1292,18 +1292,22 @@ pub(super) async fn deploy_domain_certificate(
             if let Err(message) = ssl::validate_ssl_cert_for_response(&cert, &key, &t) {
                 return acme_false_message(message);
             }
-            match ssl::save_acme_certificate_to_library(
-                &state,
-                None,
-                Some(&normalized_domain),
-                &normalized_domain,
-                None,
-                &cert,
-                &key,
-                true,
-            )
-            .await
-            {
+            let saved = {
+                let guard = state.gateway.ssl_update_lock.lock().await;
+                ssl::save_acme_certificate_to_library(
+                    &state,
+                    &guard,
+                    None,
+                    Some(&normalized_domain),
+                    &normalized_domain,
+                    None,
+                    &cert,
+                    &key,
+                    true,
+                )
+                .await
+            };
+            match saved {
                 Ok(_) => match ssl::sync_ssl_deployment_to_gateway(&state, None).await {
                     Ok(()) => {
                         response::success_message(t.t("server.acmeRoutes.success")).into_response()
@@ -1346,4 +1350,14 @@ pub(super) async fn sync_application_file_output(
         Ok(status) => response::ok(status).into_response(),
         Err(error) => response::error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
     }
+}
+
+// Only the submitted job may activate a new certificate. Never persist this
+// instruction in the application used for scheduled renewals.
+fn application_for_job(saved: &Value, body: &Value) -> Value {
+    let mut application = saved.clone();
+    if let Some(expected) = body.get("expectedActiveId").and_then(Value::as_str) {
+        application["expectedActiveId"] = json!(expected);
+    }
+    application
 }

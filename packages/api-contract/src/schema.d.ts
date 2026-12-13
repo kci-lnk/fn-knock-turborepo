@@ -7788,6 +7788,7 @@ export interface components {
             } | null;
             dnsType?: string | null;
             domains: string[];
+            expectedActiveId?: string | null;
             fileOutput?: null | components["schemas"]["AcmeFileOutputData"];
             name?: string | null;
             provider?: string | null;
@@ -7962,6 +7963,7 @@ export interface components {
             status: "uninstalled" | "installing" | "installed" | "error";
         };
         AcmeJobData: {
+            activationResult?: string | null;
             applicationId?: string | null;
             /** Format: date-time */
             createdAt: string;
@@ -7988,6 +7990,7 @@ export interface components {
             logs: string[];
         };
         AcmeLatestJobData: {
+            activationResult?: string | null;
             /** Format: date-time */
             createdAt: string;
             id: string;
@@ -9451,6 +9454,7 @@ export interface components {
             config: {
                 [key: string]: string;
             };
+            enable?: boolean | null;
         };
         /** @description Authenticated management response containing provider-specific DDNS configuration */
         DdnsConfigData: {
@@ -13138,6 +13142,7 @@ export interface components {
             activate?: boolean | null;
             /** @description 完整的 PEM X.509 证书链。必须与 `key` 匹配且可通过验证。 */
             cert: string;
+            expected_active_id?: string | null;
             /** @description 可选的证书库标识符。提供时更新同一条目；省略时会根据证书内容复用或创建标识符。 */
             id?: string | null;
             /**
@@ -13161,6 +13166,7 @@ export interface components {
         };
         /** @description 成功保存证书库条目后返回的稳定标识符。 */
         SslCertificateSaveData: {
+            activation_result?: string | null;
             /** @description 已保存或更新的证书库条目标识符。 */
             id: string;
         };

@@ -361,6 +361,7 @@ pub(super) struct PreparedAcmeLibraryUpdate {
     pub(super) previous_ssl: Option<Value>,
     pub(super) next_config: Value,
     pub(super) should_sync_gateway: bool,
+    activation: Option<(String, String)>,
     pub(super) kind: AcmeLibraryUpdateKind,
 }
 
@@ -464,6 +465,7 @@ pub(super) async fn prepare_acme_library_after_issue(
     let issued_certificate = get_usable_issued_certificate_for_application(state, application)
         .await?
         .ok_or_else(|| anyhow::anyhow!(t.t("server.store.acme.noMatchingIssuedCertificate")))?;
+    let guard = state.gateway.ssl_update_lock.lock().await;
     let previous_config = state.storage.store.get_config().await?;
     let previous_ssl = previous_config.get("ssl").cloned();
     let normalized_previous_ssl = ssl::normalize_ssl_config(previous_config.get("ssl"));
@@ -494,6 +496,8 @@ pub(super) async fn prepare_acme_library_after_issue(
         .map(str::trim)
         .filter(|value| !value.is_empty());
 
+    let expected = application.get("expectedActiveId").and_then(Value::as_str);
+    let requested = expected.is_some_and(|id| id == active_id.unwrap_or_default());
     let (kind, should_activate, label) = if let Some(linked_certificate) = linked {
         let linked_id = linked_certificate
             .get("id")
@@ -501,7 +505,7 @@ pub(super) async fn prepare_acme_library_after_issue(
             .unwrap_or("");
         (
             AcmeLibraryUpdateKind::Replaced,
-            active_id == Some(linked_id),
+            requested || active_id == Some(linked_id),
             linked_certificate
                 .get("label")
                 .and_then(Value::as_str)
@@ -510,7 +514,7 @@ pub(super) async fn prepare_acme_library_after_issue(
     } else {
         (
             AcmeLibraryUpdateKind::Added,
-            false,
+            requested,
             application
                 .get("name")
                 .and_then(Value::as_str)
@@ -521,12 +525,13 @@ pub(super) async fn prepare_acme_library_after_issue(
         )
     };
 
-    save_acme_certificate_to_library_by_application(
+    let saved = save_acme_certificate_locked(
         state,
         application,
         should_activate,
         label.as_deref(),
         t,
+        &guard,
     )
     .await?;
     let next_config = state.storage.store.get_config().await?;
@@ -540,6 +545,12 @@ pub(super) async fn prepare_acme_library_after_issue(
         previous_ssl,
         next_config,
         should_sync_gateway,
+        activation: expected.map(|id| {
+            (
+                id.to_owned(),
+                saved["id"].as_str().unwrap_or_default().to_owned(),
+            )
+        }),
         kind,
     })
 }
@@ -708,6 +719,14 @@ pub(super) async fn sync_acme_library_after_issue(
         }
     }
 
+    if let Some((expected, id)) = prepared.activation {
+        let result = ssl::finish_activation(state, &id, &expected, t).await;
+        if let Err(error) =
+            update_running_acme_job(state, job_id, json!({"activationResult": result}), t).await
+        {
+            tracing::warn!(%error, "could not record ACME deployment result");
+        }
+    }
     let message = match (prepared.kind, prepared.should_sync_gateway) {
         (AcmeLibraryUpdateKind::Replaced, true) => {
             t.t("server.acmeJobRunner.linkedLibrarySyncedGateway")

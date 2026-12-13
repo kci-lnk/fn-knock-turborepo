@@ -225,6 +225,25 @@
         :domain="domains[0] || ''"
         :disabled="props.pending"
       />
+      <div
+        class="flex items-center justify-between gap-4 rounded-lg border p-3"
+      >
+        <div class="grid gap-1 text-sm">
+          <label :for="a11yId">{{
+            t("admin.certConfig.activateAfterIssue")
+          }}</label>
+          <p class="text-xs text-muted-foreground">
+            {{ activationHint }}
+          </p>
+        </div>
+        <Switch
+          :id="a11yId"
+          v-model="activate"
+          :disabled="
+            checking || !canActivate || props.pending || props.runtimeLocked
+          "
+        />
+      </div>
       <DialogFooter class="gap-2 sm:justify-end">
         <Button
           type="button"
@@ -244,10 +263,16 @@
         </Button>
         <Button
           type="button"
-          :disabled="!canSubmit || props.pending || props.runtimeLocked"
-          @click="submit(true)"
+          :disabled="
+            checking || !canSubmit || props.pending || props.runtimeLocked
+          "
+          @click="submit(true, activate ? choice.expectedId : undefined)"
         >
-          {{ t("admin.acmeApplicationDialog.saveAndApply") }}
+          {{
+            activate
+              ? t("admin.certConfig.applyEnable")
+              : t("admin.acmeApplicationDialog.saveAndApply")
+          }}
         </Button>
       </DialogFooter>
     </DialogContent>
@@ -255,7 +280,8 @@
 </template>
 
 <script setup lang="ts">
-import { useId } from "vue";
+import { computed, useId } from "vue";
+import { useActivationChoice } from "./certificateActivation";
 import AcmeFileOutputSettings from "./AcmeFileOutputSettings.vue";
 import { Eye, EyeOff } from "lucide-vue-next";
 import { Button } from "@/components/ui/button";
@@ -288,6 +314,7 @@ const a11yId = useId();
 
 const props = defineProps<AcmeApplicationDialogProps>();
 const emit = defineEmits<AcmeApplicationDialogEmit>();
+const { choice, activate, checking, canActivate } = useActivationChoice(props);
 
 const {
   activeCredentialFields,
@@ -313,4 +340,13 @@ const {
   submit,
   t,
 } = useAcmeApplicationForm(props, emit);
+
+const activationHint = computed(() => {
+  if (checking.value) return t("common.loadingConfig");
+  if (!canActivate.value) return t("admin.certConfig.statusUnknown");
+  if (!activate.value) return t("admin.certConfig.keepHint");
+  return choice.value.expectedId
+    ? t("admin.certConfig.replaceHint")
+    : t("admin.certConfig.redirectHint");
+});
 </script>

@@ -61,7 +61,7 @@ export function useDDNSPrimaryConfigActions({
       },
     });
 
-  async function onSaveConfigSilent() {
+  async function onSaveConfigSilent(enable = false) {
     if (!selectedProvider.value) return false;
     normalizeForSubmit();
     if (!validate()) return false;
@@ -69,8 +69,8 @@ export function useDDNSPrimaryConfigActions({
     const provider = selectedProvider.value;
     try {
       await runSaveConfig(async () => {
-        await DDNSAPI.saveConfig(provider, providerConfig.value);
-        if (provider !== savedProvider.value) {
+        await DDNSAPI.saveConfig(provider, providerConfig.value, enable);
+        if (!enable && provider !== savedProvider.value) {
           await DDNSAPI.setProvider(provider);
         }
       });
@@ -84,10 +84,12 @@ export function useDDNSPrimaryConfigActions({
     }
   }
 
-  async function onSaveConfig() {
-    const saved = await onSaveConfigSilent();
+  async function onSaveConfig(enable = false) {
+    const saved = await onSaveConfigSilent(enable);
     if (!saved) return;
-    toast.success(translate("admin.ddns.configSaved"));
+    toast.success(
+      translate(enable ? "admin.ddns.savedEnabled" : "admin.ddns.configSaved"),
+    );
   }
 
   async function onCancelPrimaryConfigEdit() {

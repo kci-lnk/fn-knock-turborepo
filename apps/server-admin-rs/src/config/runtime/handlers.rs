@@ -934,27 +934,18 @@ pub(super) async fn update_auto_https(
         );
     }
 
+    let _guard = state.gateway.ssl_update_lock.lock().await;
     if requested_enabled == Some(true) {
-        let runtime = state.auto_https.apply_config(true).await;
-        let active = runtime.get("status").and_then(Value::as_str) == Some("active");
-        let runtime = auto_https::localize_runtime_state(runtime, &translator);
-        match update_config_section(
-            &state,
-            "auto_https",
-            &json!({ "enabled": active }),
-            auto_https::normalize_auto_https_config,
-        )
-        .await
-        {
-            Ok(config) => return response::ok(merge_runtime(config, runtime)).into_response(),
+        return match enable_auto_https(&state, &translator).await {
+            Ok(details) => response::ok(details).into_response(),
             Err(error) => {
                 tracing::warn!(%error, "failed to save auto HTTPS config");
-                return response::error(
+                response::error(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     runtime_config_route_text(&translator, "saveAutoHttpsFailed"),
-                );
+                )
             }
-        }
+        };
     }
 
     match update_config_section(
@@ -1750,4 +1741,28 @@ pub(super) async fn update_run_mode_prompt_preferences(
             )
         }
     }
+}
+
+// Caller serializes the read/modify/write with certificate changes.
+pub(crate) async fn enable_auto_https(
+    state: &AppState,
+    translator: &Translator,
+) -> anyhow::Result<Value> {
+    let was_active = state.auto_https.runtime_state().await["active"] == true;
+    let runtime = state.auto_https.apply_config(true).await;
+    let active = runtime["status"] == "active";
+    let saved = update_config_section(
+        state,
+        "auto_https",
+        &json!({ "enabled": active }),
+        auto_https::normalize_auto_https_config,
+    )
+    .await;
+    if saved.is_err() && active && !was_active {
+        state.auto_https.apply_config(false).await;
+    }
+    Ok(merge_runtime(
+        saved?,
+        auto_https::localize_runtime_state(runtime, translator),
+    ))
 }

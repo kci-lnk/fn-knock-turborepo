@@ -424,6 +424,7 @@ export const useSubdomainProxyPage = () => {
   });
 
   const {
+    onlyHttp200,
     discoveredData,
     discoverGroupId,
     discoverProgress,
@@ -627,6 +628,7 @@ export const useSubdomainProxyPage = () => {
       deleteDialogTitle,
       discoverGroupId,
       discoverProgress,
+      onlyHttp200,
       discoveredData,
       dismissDiscoverDialog,
       fullHostInputHint,

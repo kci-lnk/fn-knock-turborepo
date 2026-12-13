@@ -108,6 +108,8 @@ pub(super) struct ScanDiscoverServiceDetailData {
 #[serde(rename_all = "camelCase")]
 pub(super) struct ScanDiscoveredServiceData {
     service_key: String,
+    #[schema(nullable = false)]
+    first_seen_at_ms: Option<i64>,
     host: String,
     port: u16,
     http_status: u16,

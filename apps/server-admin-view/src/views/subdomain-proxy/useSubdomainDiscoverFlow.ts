@@ -1,3 +1,4 @@
+import { buildDiscoveredServiceTargetKey } from "@/lib/discovery-target";
 import {
   computed,
   nextTick,
@@ -20,11 +21,11 @@ import {
 } from "@/lib/api/scan";
 import type { HostMapping } from "@/types";
 import {
-  buildDiscoveredHostResponse,
+  buildSuggestedSubdomain,
   buildDiscoveredServiceMappings,
   collectDuplicateValues,
   composeHostFromSubdomain,
-  resolveDiscoveredServiceHost,
+  normalizeHostLike,
   type DiscoveredHostResponse,
   type DiscoveredHostService,
   type TranslationParams,
@@ -63,6 +64,7 @@ export const useSubdomainDiscoverFlow = ({
 }) => {
   const discoverDialogRef = ref<DiscoverDialogHandle | null>(null);
   const discoverGroupId = ref<string | null>(null);
+  let scanGeneration = 0;
   const discoverAbortController = ref<AbortController | null>(null);
   const discoverProgress = ref<ScanDiscoverProgress | null>(null);
   const setDiscoverDialogRef = (
@@ -86,6 +88,12 @@ export const useSubdomainDiscoverFlow = ({
     },
   );
 
+  const discoveryHost = (service: DiscoveredHostService) =>
+    composeHostFromSubdomain(
+      service.suggestedSubdomain,
+      savedRootDomain.value,
+    ).replace(/^\.+/, "");
+
   const {
     open: isDiscoverDialogOpen,
     discoveredData,
@@ -94,14 +102,19 @@ export const useSubdomainDiscoverFlow = ({
     isSelectionValid: isDiscoverSelectionValid,
     setAllSelected,
     resetSelection,
-    setDiscoveredData,
+    onlyHttp200,
+    beginResults,
+    addService,
+    finishResults,
     openDialog: openDiscoverDialogState,
     closeDialog: closeDiscoverDialog,
   } = useDiscoverServicesSelection<
     DiscoveredHostService,
     DiscoveredHostResponse
   >({
-    getPath: (service) => service.suggestedSubdomain,
+    getKey: buildDiscoveredServiceTargetKey,
+    isConfigured: (key) => existingMappingTargets.value.has(key),
+    getPath: discoveryHost,
   });
 
   const showDiscoverHostColumn = computed(() => {
@@ -131,53 +144,15 @@ export const useSubdomainDiscoverFlow = ({
     services: [],
   });
 
-  const upsertDiscoveredService = (service: DiscoveredServiceInfo) => {
-    const current =
-      discoveredData.value || createEmptyDiscoveredResponse({ services: [] });
-    const transformed = buildDiscoveredHostResponse(
-      {
-        ...current,
-        services: [service],
-      },
-      existingMappingTargets.value,
-    ).services[0];
-    if (!transformed) return;
-
-    const serviceKey =
-      service.serviceKey ||
-      `${resolveDiscoveredServiceHost(service, current.host)}:${service.port}`;
-    const nextServices = [...current.services];
-    const existingIndex = nextServices.findIndex((item) => {
-      const itemKey =
-        item.serviceKey ||
-        `${resolveDiscoveredServiceHost(item, current.host)}:${item.port}`;
-      return itemKey === serviceKey;
-    });
-
-    if (existingIndex >= 0) {
-      const previous = nextServices[existingIndex]!;
-      nextServices[existingIndex] = transformed;
-      const selectedIndex = selectedServices.value.indexOf(previous);
-      if (selectedIndex >= 0) {
-        selectedServices.value[selectedIndex] = transformed;
-      }
-    } else {
-      nextServices.push(transformed);
-      if (transformed.suggestedSubdomain.trim()) {
-        selectedServices.value.push(transformed);
-      }
-    }
-
-    setDiscoveredData({
-      ...current,
-      foundServices: nextServices.length,
-      services: nextServices,
-    });
-  };
+  const appendService = (service: DiscoveredServiceInfo) =>
+    addService(
+      { ...service, suggestedSubdomain: buildSuggestedSubdomain(service) },
+      createEmptyDiscoveredResponse,
+    );
 
   const applyDiscoverEvent = (event: ScanDiscoverPollEvent) => {
     if (event.type === "meta") {
-      setDiscoveredData(createEmptyDiscoveredResponse(event.data));
+      beginResults(createEmptyDiscoveredResponse(event.data));
       return;
     }
 
@@ -187,31 +162,20 @@ export const useSubdomainDiscoverFlow = ({
     }
 
     if (event.type === "service") {
-      upsertDiscoveredService(event.data.service);
+      appendService(event.data.service);
       return;
     }
 
     if (event.type === "done") {
-      const current = discoveredData.value;
-      if (!current) {
-        setDiscoveredData(
-          buildDiscoveredHostResponse(event.data, existingMappingTargets.value),
-        );
-        return;
-      }
-
-      setDiscoveredData({
-        ...current,
-        ...event.data,
-        foundServices: current.services.length,
-        services: current.services,
-      });
+      if (!discoveredData.value)
+        beginResults(createEmptyDiscoveredResponse(event.data));
+      for (const service of event.data.services) appendService(service);
+      finishResults(event.data);
     }
   };
 
   const dismissDiscoverDialog = () => {
     stopDiscoverScan();
-    setDiscoveredData(null);
     closeDiscoverDialog(true);
     isDiscoverSettingsOpen.value = false;
   };
@@ -223,11 +187,18 @@ export const useSubdomainDiscoverFlow = ({
   };
 
   const triggerScan = async () => {
+    if (!isDiscoverDialogOpen.value || isDiscovering.value) return;
+    const generation = ++scanGeneration;
     let targetCidrs: string[];
     try {
       await nextTick();
       const selectedCidrs = await discoverDialogRef.value?.ensureSaved();
-      if (!selectedCidrs || selectedCidrs.length === 0) return;
+      if (
+        generation !== scanGeneration ||
+        !isDiscoverDialogOpen.value ||
+        !selectedCidrs?.length
+      )
+        return;
       targetCidrs = selectedCidrs;
     } catch {
       return;
@@ -258,6 +229,7 @@ export const useSubdomainDiscoverFlow = ({
   };
 
   const stopDiscoverScan = () => {
+    scanGeneration++;
     discoverAbortController.value?.abort();
     discoverAbortController.value = null;
   };
@@ -297,13 +269,13 @@ export const useSubdomainDiscoverFlow = ({
       return;
     }
 
-    const candidateHosts = selectedServices.value.map((service) =>
-      composeHostFromSubdomain(
-        service.suggestedSubdomain,
-        savedRootDomain.value,
+    const selected = selectedServices.value;
+    const candidateHosts = selected.map(discoveryHost);
+    const existingHostSet = new Set(
+      allMappings.value.map((item) =>
+        normalizeHostLike(item.host).replace(/^\.+/, ""),
       ),
     );
-    const existingHostSet = new Set(allMappings.value.map((item) => item.host));
     const duplicateHosts = [
       ...new Set([
         ...candidateHosts.filter((host) => existingHostSet.has(host)),
@@ -325,7 +297,7 @@ export const useSubdomainDiscoverFlow = ({
         ...buildDiscoveredServiceMappings({
           fallbackHost: discoveredData.value?.host,
           rootDomain: savedRootDomain.value,
-          services: selectedServices.value,
+          services: selected,
         }).map((mapping) => ({
           ...mapping,
           group_id: discoverGroupId.value,
@@ -335,7 +307,7 @@ export const useSubdomainDiscoverFlow = ({
       await saveHostMappings(next);
       toast.success(
         translate("admin.subdomainProxy.addedMappings", {
-          count: selectedServices.value.length,
+          count: selected.length,
         }),
       );
       dismissDiscoverDialog();
@@ -343,6 +315,7 @@ export const useSubdomainDiscoverFlow = ({
   };
 
   return {
+    onlyHttp200,
     discoveredData,
     discoverGroupId,
     discoverProgress,

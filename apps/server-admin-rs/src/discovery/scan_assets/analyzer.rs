@@ -47,7 +47,7 @@ pub(super) fn build_discovered_service_value(
 ) -> Value {
     let service_name = rule.name.to_string();
     let mut service = json!({
-        "serviceKey": format!("{}::{service_name}", result.host),
+        "serviceKey": format!("{}:{}", result.host, result.port),
         "host": result.host,
         "port": result.port,
         "httpStatus": result.status,

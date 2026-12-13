@@ -129,7 +129,7 @@ fn test_discover_job(state: &str, cancelled: bool, updated_at: i64) -> DiscoverJ
         meta: None,
         progress: None,
         service_events: Vec::new(),
-        service_map: Vec::new(),
+        service_keys: BTreeSet::new(),
         result: None,
         error: None,
     }))
@@ -364,7 +364,7 @@ fn discovered_generic_http_service_matches_node_fallback_rule() {
 
     assert_eq!(
         service.get("serviceKey").and_then(Value::as_str),
-        Some("192.168.31.1::http-8080")
+        Some("192.168.31.1:8080")
     );
     assert_eq!(
         service.pointer("/detail/name").and_then(Value::as_str),
@@ -1032,55 +1032,54 @@ async fn discovery_analyzer_detects_onepanel_public_favicon_like_node() {
 }
 
 #[test]
-fn discovered_services_keep_lowest_port_for_same_service_key_like_node() {
-    let job = Arc::new(Mutex::new(DiscoverJob {
-        id: "job".to_string(),
-        cancel: Arc::new(AtomicBool::new(false)),
-        created_at: now_millis(),
-        updated_at: now_millis(),
-        state: "running".to_string(),
-        meta: Some(json!({ "foundServices": 0 })),
-        progress: None,
-        service_events: Vec::new(),
-        service_map: Vec::new(),
-        result: None,
-        error: None,
-    }));
-    push_discovered_service(
-        &job,
-        json!({ "serviceKey": "host::fnos", "port": 5666, "detail": { "name": "fnos" } }),
-    );
-    push_discovered_service(
-        &job,
-        json!({ "serviceKey": "host::fnos", "port": 80, "detail": { "name": "fnos" } }),
-    );
-    push_discovered_service(
-        &job,
-        json!({ "serviceKey": "host::fnos", "port": 8080, "detail": { "name": "fnos" } }),
-    );
+fn discovered_services_keep_distinct_ports_and_ignore_duplicate_endpoints() {
+    let job = test_discover_job("running", false, now_millis());
+    for port in [5666, 80, 8080, 5666] {
+        let result = DiscoveryHttpResult {
+            host: "host".into(),
+            port,
+            status: 200,
+            headers: HashMap::new(),
+            body: String::new(),
+        };
+        let mut rule = build_generic_http_rule(&result);
+        rule.name = "same-app".into();
+        let service = build_discovered_service_value(&result, rule);
+        push_discovered_service(&job, service);
+    }
+    let locked = discover_job_guard(&job);
+    assert_eq!(locked.service_events.len(), 3);
+    assert_eq!(locked.service_keys.len(), 3);
+}
 
-    let locked = job.lock().unwrap();
-    assert_eq!(locked.service_events.len(), 2);
+#[tokio::test]
+async fn discovery_history_survives_reopening_and_separates_ports() {
+    use crate::storage::store::Store;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("discovery.sqlite");
+    let store = Store::connect(&path).await.unwrap();
     assert_eq!(
-        locked.service_events[0].get("port").and_then(Value::as_u64),
-        Some(5666)
+        store
+            .discovery_first_seen("host:80".into(), 1)
+            .await
+            .unwrap(),
+        1
+    );
+    drop(store);
+    let store = Store::connect(&path).await.unwrap();
+    assert_eq!(
+        store
+            .discovery_first_seen("host:80".into(), 2)
+            .await
+            .unwrap(),
+        1
     );
     assert_eq!(
-        locked.service_events[1].get("port").and_then(Value::as_u64),
-        Some(80)
-    );
-    assert_eq!(locked.service_map.len(), 1);
-    assert_eq!(
-        locked.service_map[0].1.get("port").and_then(Value::as_u64),
-        Some(80)
-    );
-    assert_eq!(
-        locked
-            .meta
-            .as_ref()
-            .and_then(|value| value.pointer("/foundServices"))
-            .and_then(Value::as_u64),
-        Some(1)
+        store
+            .discovery_first_seen("host:81".into(), 3)
+            .await
+            .unwrap(),
+        3
     );
 }
 
@@ -1119,7 +1118,7 @@ fn serializes_discover_job_from_cursor() {
         meta: Some(json!({ "foundServices": 2 })),
         progress: Some(json!({ "scannedPorts": 1 })),
         service_events: vec![json!({ "port": 80 }), json!({ "port": 443 })],
-        service_map: Vec::new(),
+        service_keys: BTreeSet::new(),
         result: None,
         error: None,
     }));

@@ -54,6 +54,14 @@
             </Button>
           </div>
         </div>
+        <label class="flex w-fit cursor-pointer items-center gap-2 text-sm">
+          <input
+            v-model="onlyHttp200"
+            type="checkbox"
+            class="h-4 w-4 accent-primary"
+          />
+          {{ t("admin.scanTargets.onlyHttp200") }}
+        </label>
         <ScanDiscoveryTargetsSettings
           ref="settingsRef"
           v-show="isSettingsOpen"
@@ -85,9 +93,11 @@
             class="text-center py-16 text-muted-foreground"
           >
             {{
-              discoveredData.foundServices > 0
-                ? t("admin.subdomainProxy.discoverAllAdded")
-                : t("admin.subdomainProxy.discoverEmpty")
+              onlyHttp200
+                ? t("admin.scanTargets.noHttp200")
+                : discoveredData.foundServices > 0
+                  ? t("admin.scanTargets.allConfigured")
+                  : t("admin.subdomainProxy.discoverEmpty")
             }}
           </div>
 
@@ -135,8 +145,8 @@
               </TableHeader>
               <TableBody>
                 <TableRow
-                  v-for="(svc, index) in discoveredData.services"
-                  :key="`${resolveDiscoveredServiceHost(svc, discoveredData.host)}-${svc.port}-${index}`"
+                  v-for="svc in discoveredData.services"
+                  :key="svc.serviceKey"
                 >
                   <TableCell class="text-center">
                     <input
@@ -355,6 +365,7 @@ const emit = defineEmits<{
   "update:selectedServices": [services: DiscoveredHostService[]];
 }>();
 
+const onlyHttp200 = defineModel<boolean>("onlyHttp200", { required: true });
 const { t } = useI18n();
 const settingsRef = ref<InstanceType<
   typeof ScanDiscoveryTargetsSettings

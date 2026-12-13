@@ -7711,6 +7711,9 @@ export const koKRAdmin = {
     levels: { low: "낮음", medium: "중간", high: "높음", extreme: "매우 높음" },
   },
   scanTargets: {
+    onlyHttp200: "200만 표시",
+    noHttp200: "HTTP 200을 반환한 미설정 서비스가 없습니다.",
+    allConfigured: "발견된 서비스가 모두 설정되어 있습니다.",
     title: "스캔 범위",
     description:
       "CIDR 범위를 최대 {maxCidrs}개 선택하세요. 한 번의 스캔에는 호스트를 최대 {maxHosts}개 포함할 수 있습니다.",

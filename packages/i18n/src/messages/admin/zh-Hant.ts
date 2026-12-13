@@ -7086,6 +7086,9 @@ export const zhHantAdmin = {
   },
   scanTargets: {
     ...zhCNAdmin.scanTargets,
+    onlyHttp200: "僅顯示 200",
+    noHttp200: "沒有未設定的服務回傳 HTTP 200。",
+    allConfigured: "找到的服務均已設定。",
     title: "掃描網段",
     description: "最多選擇 {maxCidrs} 個網段，單次最多掃描 {maxHosts} 台主機。",
     resetAutomatic: "恢復自動",

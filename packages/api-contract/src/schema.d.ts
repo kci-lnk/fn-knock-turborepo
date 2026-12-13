@@ -12626,6 +12626,8 @@ export interface components {
         };
         ScanDiscoveredServiceData: {
             detail: components["schemas"]["ScanDiscoverServiceDetailData"];
+            /** Format: int64 */
+            firstSeenAtMs?: number;
             host: string;
             /** Format: int32 */
             httpStatus: number;

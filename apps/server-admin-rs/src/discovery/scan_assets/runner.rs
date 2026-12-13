@@ -1,9 +1,11 @@
 use super::*;
+use crate::storage::store::Store;
 
 const MAX_DISCOVERY_PROBE_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) async fn run_discover_job(
     job: DiscoverJobHandle,
+    store: Store,
     scan_cidrs: Vec<String>,
     self_scan_hosts: Vec<String>,
     exclude_ports: Vec<u16>,
@@ -88,6 +90,7 @@ pub(super) async fn run_discover_job(
             for host in hosts {
                 tasks.spawn(scan_discovery_host(
                     job.clone(),
+                    store.clone(),
                     client.clone(),
                     manual_redirect_client.clone(),
                     host.clone(),
@@ -132,6 +135,7 @@ pub(super) fn discovery_http_client_builder() -> reqwest::ClientBuilder {
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn scan_discovery_host(
     job: DiscoverJobHandle,
+    store: Store,
     client: reqwest::Client,
     manual_redirect_client: reqwest::Client,
     host: String,
@@ -203,7 +207,7 @@ pub(super) async fn scan_discovery_host(
             && let Some(result) = http_tasks.join_next().await
             && let Ok(Some(service)) = result
         {
-            push_discovered_service(&job, service);
+            record_discovered_service(&store, &job, service).await;
         }
         let Ok(task_permit) = task_probe_budget.clone().acquire_owned().await else {
             return;
@@ -230,7 +234,7 @@ pub(super) async fn scan_discovery_host(
     }
     while let Some(result) = http_tasks.join_next().await {
         if let Ok(Some(service)) = result {
-            push_discovered_service(&job, service);
+            record_discovered_service(&store, &job, service).await;
         }
     }
 
@@ -345,48 +349,36 @@ pub(super) fn job_cancelled(job: &DiscoverJobHandle) -> bool {
     locked.cancel.load(Ordering::SeqCst) || locked.state == "cancelled"
 }
 
+async fn record_discovered_service(store: &Store, job: &DiscoverJobHandle, mut service: Value) {
+    if job_cancelled(job) {
+        return;
+    }
+    let Some(key) = service["serviceKey"].as_str() else {
+        return;
+    };
+    match store
+        .discovery_first_seen(key.to_owned(), now_millis())
+        .await
+    {
+        Ok(timestamp) => service["firstSeenAtMs"] = json!(timestamp),
+        Err(error) => tracing::warn!(%error, "could not record discovery history"),
+    }
+    push_discovered_service(job, service);
+}
+
 pub(super) fn push_discovered_service(job: &DiscoverJobHandle, service: Value) {
-    let service_key = discovered_service_key(&service);
+    let Some(key) = service["serviceKey"].as_str().map(str::to_owned) else {
+        return;
+    };
     update_discover_job(job, |job| {
-        if let Some((_, existing)) = job
-            .service_map
-            .iter_mut()
-            .find(|(key, _)| key == &service_key)
-        {
-            if discovered_service_port(existing) <= discovered_service_port(&service) {
-                return;
-            }
-            *existing = service.clone();
-        } else {
-            job.service_map.push((service_key, service.clone()));
+        if is_terminal_discover_state(&job.state) || !job.service_keys.insert(key) {
+            return;
         }
         job.service_events.push(service);
         if let Some(meta) = job.meta.as_mut().and_then(Value::as_object_mut) {
-            meta.insert("foundServices".to_string(), json!(job.service_map.len()));
+            meta.insert("foundServices".to_string(), json!(job.service_keys.len()));
         }
     });
-}
-
-pub(super) fn discovered_service_key(service: &Value) -> String {
-    if let Some(key) = service.get("serviceKey").and_then(Value::as_str)
-        && !key.is_empty()
-    {
-        return key.to_string();
-    }
-    let host = service.get("host").and_then(Value::as_str).unwrap_or("");
-    let port = service
-        .get("port")
-        .and_then(Value::as_u64)
-        .map(|port| port.to_string())
-        .unwrap_or_default();
-    format!("{host}:{port}")
-}
-
-pub(super) fn discovered_service_port(service: &Value) -> u64 {
-    service
-        .get("port")
-        .and_then(Value::as_u64)
-        .unwrap_or(u64::MAX)
 }
 
 pub(super) fn complete_discover_job(
@@ -401,11 +393,9 @@ pub(super) fn complete_discover_job(
         if is_terminal_discover_state(&job.state) {
             return;
         }
-        let services = job
-            .service_map
-            .iter()
-            .map(|(_, service)| service.clone())
-            .collect::<Vec<_>>();
+        // Preserve poll cursor order while sorting the final snapshot.
+        let mut services = job.service_events.clone();
+        services.sort_by_key(|service| std::cmp::Reverse(service["firstSeenAtMs"].as_i64()));
         job.progress = Some(json!({
             "scannedPorts": scanned_ports,
             "totalPorts": scanned_ports,

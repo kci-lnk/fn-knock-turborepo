@@ -168,6 +168,7 @@ export const ScanAPI = {
       while (true) {
         throwIfScanAborted(options.signal);
         const status = await this.getDiscoverJob(jobId, cursor, options.signal);
+        throwIfScanAborted(options.signal);
 
         if (status.meta && !hasEmittedMeta) {
           hasEmittedMeta = true;

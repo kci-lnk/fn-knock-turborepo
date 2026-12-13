@@ -7250,6 +7250,9 @@ export const zhCNAdmin = {
     levels: { low: "低", medium: "中", high: "高", extreme: "极高" },
   },
   scanTargets: {
+    onlyHttp200: "仅显示 200",
+    noHttp200: "没有未配置的服务返回 HTTP 200。",
+    allConfigured: "发现的服务均已配置。",
     title: "扫描网段",
     description: "最多选择 {maxCidrs} 个网段，单次最多扫描 {maxHosts} 台主机。",
     resetAutomatic: "恢复自动",

@@ -24,6 +24,7 @@ defineProps<{ model: ReverseProxyPageModel }>();
   <ReverseProxyDiscoverDialog
     :ref="model.setDiscoverTargetsSettingsRef"
     :selected-services="model.selectedServices"
+    v-model:only-http200="model.onlyHttp200"
     :discovered-data="model.discoveredData"
     :is-all-selected="model.isAllSelected"
     :is-discovering="model.isDiscovering"

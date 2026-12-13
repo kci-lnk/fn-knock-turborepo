@@ -11,6 +11,18 @@ impl Store {
         let manager = ConnectionManager::open(&path)
             .await
             .storage_stage("storage.connect")?;
+        manager
+            .call(|conn| {
+                conn.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS discovery_history (
+                endpoint TEXT PRIMARY KEY,
+                first_seen_at_ms INTEGER NOT NULL
+            )",
+                )?;
+                Ok(())
+            })
+            .await
+            .storage_stage("schema.discovery_history")?;
         let typed_config = TypedConfigRepository::new(manager.clone());
         typed_config
             .initialize()

@@ -34,6 +34,7 @@ const {
   deleteDialogTitle,
   discoverGroupId,
   discoverProgress,
+  onlyHttp200,
   discoveredData,
   dismissDiscoverDialog,
   fullHostInputHint,
@@ -218,6 +219,7 @@ const {
       :is-settings-open="isDiscoverSettingsOpen"
       :is-discovering="isDiscovering"
       :discover-progress="discoverProgress"
+      v-model:only-http200="onlyHttp200"
       :discovered-data="discoveredData"
       :selected-services="selectedServices"
       :is-all-selected="isAllSelected"

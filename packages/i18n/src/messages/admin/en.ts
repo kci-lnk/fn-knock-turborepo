@@ -7763,6 +7763,9 @@ export const enAdmin = {
     levels: { low: "Low", medium: "Medium", high: "High", extreme: "Extreme" },
   },
   scanTargets: {
+    onlyHttp200: "Only show 200",
+    noHttp200: "No unconfigured services returned HTTP 200.",
+    allConfigured: "All discovered services are already configured.",
     title: "Scan ranges",
     description:
       "Select up to {maxCidrs} ranges. Each scan can cover up to {maxHosts} hosts.",

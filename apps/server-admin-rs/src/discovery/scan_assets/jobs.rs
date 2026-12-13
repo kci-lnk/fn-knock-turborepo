@@ -35,17 +35,19 @@ pub(super) fn create_discover_job(
         meta: None,
         progress: None,
         service_events: Vec::new(),
-        service_map: Vec::new(),
+        service_keys: BTreeSet::new(),
         result: None,
         error: None,
     }));
     discover_jobs_guard().insert(id, job.clone());
     enforce_discover_job_limits();
 
+    let store = state.storage.store.clone();
     let job_for_task = job.clone();
     state.spawn_background("service-discovery-job", async move {
         run_discover_job(
             job_for_task,
+            store,
             scan_cidrs,
             self_scan_hosts,
             exclude_ports,
@@ -73,7 +75,7 @@ pub(super) fn cancel_discover_job(job: &DiscoverJobHandle) {
     locked.cancel.store(true, Ordering::SeqCst);
     locked.state = "cancelled".to_string();
     locked.service_events.clear();
-    locked.service_map.clear();
+    locked.service_keys.clear();
     locked.updated_at = now_millis();
 }
 
@@ -99,7 +101,7 @@ pub(super) fn cleanup_discover_jobs() {
             locked.cancel.store(true, Ordering::SeqCst);
             locked.state = "cancelled".to_string();
             locked.service_events.clear();
-            locked.service_map.clear();
+            locked.service_keys.clear();
             locked.updated_at = now;
         }
     }

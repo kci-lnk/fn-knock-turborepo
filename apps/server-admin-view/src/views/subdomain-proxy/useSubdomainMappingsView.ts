@@ -1,4 +1,5 @@
 import { computed, type ComputedRef, type Ref } from "vue";
+import { buildMappingTargetKey } from "@/lib/discovery-target";
 import type {
   HostMapping,
   HostMappingGroup,
@@ -6,7 +7,6 @@ import type {
   TrafficStats,
 } from "@/types";
 import {
-  buildMappingTargetKey,
   getMappingDisplayTitle,
   getHostMappingTargetText,
   isProxyHostMapping,
@@ -47,12 +47,15 @@ export const useSubdomainMappingsView = ({
 
     for (const mapping of allMappings.value) {
       if (!isProxyHostMapping(mapping)) continue;
-      const targetKey = buildMappingTargetKey(mapping.target);
-      if (targetKey) {
-        targets.add(targetKey);
+      targets.add(buildMappingTargetKey(mapping.target));
+      // The gateway discards locations on static sites and the auth service.
+      if (mapping.service_role === "auth") continue;
+      for (const location of mapping.locations ?? []) {
+        if (location.action !== "response")
+          targets.add(buildMappingTargetKey(location.target));
       }
     }
-
+    targets.delete("");
     return targets;
   });
   const authServiceMapping = computed(

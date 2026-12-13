@@ -125,7 +125,7 @@ struct DiscoverJob {
     meta: Option<Value>,
     progress: Option<Value>,
     service_events: Vec<Value>,
-    service_map: Vec<(String, Value)>,
+    service_keys: BTreeSet<String>,
     result: Option<Value>,
     error: Option<String>,
 }

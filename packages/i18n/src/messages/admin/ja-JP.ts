@@ -7757,6 +7757,9 @@ export const jaJPAdmin = {
     levels: { low: "低", medium: "中", high: "高", extreme: "最大" },
   },
   scanTargets: {
+    onlyHttp200: "200 のみ表示",
+    noHttp200: "HTTP 200 を返した未設定のサービスはありません。",
+    allConfigured: "検出されたサービスはすべて設定済みです。",
     title: "スキャン範囲",
     description:
       "最大 {maxCidrs} 件の範囲を選択し、1回につき最大 {maxHosts} 台のホストをスキャンできます。",

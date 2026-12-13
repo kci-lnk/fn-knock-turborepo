@@ -177,6 +177,7 @@ export const useReverseProxyPage = () => {
     });
 
   const {
+    onlyHttp200,
     discoveredData,
     dismissDiscoverDialog,
     handleDiscoverDialogOpenChange,
@@ -234,6 +235,7 @@ export const useReverseProxyPage = () => {
     currentPage,
     defaultRouteDialogDescription,
     defaultRouteDialogTitle,
+    onlyHttp200,
     discoveredData,
     dismissDiscoverDialog,
     filteredMappings,

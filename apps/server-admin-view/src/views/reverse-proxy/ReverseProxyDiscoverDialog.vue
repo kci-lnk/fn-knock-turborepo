@@ -50,6 +50,7 @@ const emit = defineEmits<{
   "update:open": [open: boolean];
   "update:selectedServices": [services: DiscoveredServiceInfo[]];
 }>();
+const onlyHttp200 = defineModel<boolean>("onlyHttp200", { required: true });
 const { t } = useI18n();
 const settingsRef = ref<InstanceType<
   typeof ScanDiscoveryTargetsSettings
@@ -111,6 +112,14 @@ defineExpose({
         <DialogDescription>
           {{ t("admin.reverseProxy.discoverDescription") }}
         </DialogDescription>
+        <label class="flex w-fit cursor-pointer items-center gap-2 text-sm">
+          <input
+            v-model="onlyHttp200"
+            type="checkbox"
+            class="h-4 w-4 accent-primary"
+          />
+          {{ t("admin.scanTargets.onlyHttp200") }}
+        </label>
         <ScanDiscoveryTargetsSettings
           ref="settingsRef"
           v-show="isSettingsOpen"
@@ -141,7 +150,13 @@ defineExpose({
             "
             class="py-16 text-center text-muted-foreground"
           >
-            {{ t("admin.reverseProxy.discoverEmpty") }}
+            {{
+              onlyHttp200
+                ? t("admin.scanTargets.noHttp200")
+                : discoveredData.foundServices > 0
+                  ? t("admin.scanTargets.allConfigured")
+                  : t("admin.reverseProxy.discoverEmpty")
+            }}
           </div>
 
           <div
@@ -184,8 +199,8 @@ defineExpose({
               </TableHeader>
               <TableBody>
                 <TableRow
-                  v-for="(service, index) in discoveredData.services"
-                  :key="index"
+                  v-for="service in discoveredData.services"
+                  :key="service.serviceKey"
                 >
                   <TableCell class="text-center">
                     <input

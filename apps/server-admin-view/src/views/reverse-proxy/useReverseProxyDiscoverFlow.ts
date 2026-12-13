@@ -1,3 +1,7 @@
+import {
+  buildDiscoveredServiceTargetKey,
+  buildMappingTargetKey,
+} from "@/lib/discovery-target";
 import { computed, nextTick, ref, type ComputedRef, type Ref } from "vue";
 import { ScanAPI } from "@/lib/api/scan";
 import {
@@ -9,6 +13,7 @@ import type { ProxyMapping } from "@/types";
 import { useAsyncAction } from "@admin-shared/composables/useAsyncAction";
 import { useDiscoverServicesSelection } from "@admin-shared/composables/useDiscoverServicesSelection";
 import { toast } from "@admin-shared/utils/toast";
+import { cleanProxyRoutePath } from "@admin-shared/utils/proxyPathForwarding";
 import { buildProxyMapping } from "@admin-shared/utils/proxyMapping";
 import { persistProxyMappings } from "@admin-shared/utils/persistProxyMappings";
 import {
@@ -33,6 +38,11 @@ const isDiscoverAbortError = (error: unknown): boolean =>
   error instanceof DOMException
     ? error.name === "AbortError"
     : error instanceof Error && error.name === "AbortError";
+
+const discoveryRouteKey = (value: string) => {
+  const path = value.trim().split(/[?#]/, 1)[0] ?? "";
+  return cleanProxyRoutePath(path.startsWith("/") ? path : `/${path}`);
+};
 
 const createEmptyDiscoverResponse = (
   patch: Partial<ScanDiscoverResponse> = {},
@@ -85,7 +95,16 @@ export const useReverseProxyDiscoverFlow = ({
   searchQuery: Ref<string>;
   translate: Translate;
 }) => {
+  const existingMappingTargets = computed(
+    () =>
+      new Set(
+        allMappings.value
+          .map((mapping) => buildMappingTargetKey(mapping.target))
+          .filter(Boolean),
+      ),
+  );
   const isDiscoverSettingsOpen = ref(false);
+  let scanGeneration = 0;
   const discoverAbortController = ref<AbortController | null>(null);
   const { isPending: isDiscovering, run: runDiscoverServices } = useAsyncAction(
     {
@@ -107,11 +126,20 @@ export const useReverseProxyDiscoverFlow = ({
     isSelectionValid: isDiscoverSelectionValid,
     setAllSelected,
     resetSelection,
-    setDiscoveredData,
+    onlyHttp200,
+    beginResults,
+    addService,
+    finishResults,
     openDialog: openDiscoverDialogState,
     closeDialog: closeDiscoverDialog,
   } = useDiscoverServicesSelection<DiscoveredServiceInfo, ScanDiscoverResponse>(
     {
+      getKey: (service, host) =>
+        buildDiscoveredServiceTargetKey(
+          service,
+          host?.trim() || currentHostname,
+        ),
+      isConfigured: (key) => existingMappingTargets.value.has(key),
       getPath: (service) => service.detail.rule.path,
     },
   );
@@ -129,69 +157,27 @@ export const useReverseProxyDiscoverFlow = ({
     discoveredData.value?.host?.trim() ||
     currentHostname;
 
-  const upsertDiscoveredService = (service: DiscoveredServiceInfo) => {
-    const current = discoveredData.value || createEmptyDiscoverResponse();
-    const nextService = cloneDiscoveredService(service);
-    const serviceKey =
-      nextService.serviceKey ||
-      `${nextService.host?.trim() || current.host}:${nextService.port}`;
-    const nextServices = [...current.services];
-    const existingIndex = nextServices.findIndex((item) => {
-      const itemKey =
-        item.serviceKey || `${item.host?.trim() || current.host}:${item.port}`;
-      return itemKey === serviceKey;
-    });
-
-    if (existingIndex >= 0) {
-      const previous = nextServices[existingIndex]!;
-      nextServices[existingIndex] = nextService;
-      const selectedIndex = selectedServices.value.indexOf(previous);
-      if (selectedIndex >= 0) {
-        selectedServices.value[selectedIndex] = nextService;
-      }
-    } else {
-      nextServices.push(nextService);
-      if (nextService.detail.rule.path?.trim()) {
-        selectedServices.value.push(nextService);
-      }
-    }
-
-    setDiscoveredData({
-      ...current,
-      foundServices: nextServices.length,
-      services: nextServices,
-    });
-  };
+  const appendService = (service: DiscoveredServiceInfo) =>
+    addService(cloneDiscoveredService(service), createEmptyDiscoverResponse);
 
   const applyDiscoverPollEvent = (event: ScanDiscoverPollEvent) => {
     if (event.type === "meta") {
-      setDiscoveredData(createEmptyDiscoverResponse(event.data));
+      beginResults(createEmptyDiscoverResponse(event.data));
       return;
     }
 
     if (event.type === "progress") return;
 
     if (event.type === "service") {
-      upsertDiscoveredService(event.data.service);
+      appendService(event.data.service);
       return;
     }
 
     if (event.type === "done") {
-      const current = discoveredData.value;
-      if (!current) {
-        setDiscoveredData(event.data);
-        selectedServices.value = event.data.services.filter((service) =>
-          Boolean(service.detail.rule.path?.trim()),
-        );
-        return;
-      }
-
-      setDiscoveredData({
-        ...current,
-        ...event.data,
-        foundServices: current.services.length,
-        services: current.services,
-      });
+      if (!discoveredData.value)
+        beginResults(createEmptyDiscoverResponse(event.data));
+      for (const service of event.data.services) appendService(service);
+      finishResults(event.data);
     }
   };
 
@@ -200,6 +186,7 @@ export const useReverseProxyDiscoverFlow = ({
   };
 
   const stopDiscoverScan = () => {
+    scanGeneration++;
     discoverAbortController.value?.abort();
     discoverAbortController.value = null;
   };
@@ -217,12 +204,19 @@ export const useReverseProxyDiscoverFlow = ({
   };
 
   const triggerScan = async () => {
+    if (!isDiscoverDialogOpen.value || isDiscovering.value) return;
+    const generation = ++scanGeneration;
     let targetCidrs: string[];
     try {
       await nextTick();
       const selectedCidrs =
         await discoverTargetsSettingsRef.value?.ensureSaved();
-      if (!selectedCidrs || selectedCidrs.length === 0) return;
+      if (
+        generation !== scanGeneration ||
+        !isDiscoverDialogOpen.value ||
+        !selectedCidrs?.length
+      )
+        return;
       targetCidrs = selectedCidrs;
     } catch {
       return;
@@ -268,13 +262,17 @@ export const useReverseProxyDiscoverFlow = ({
 
   const saveDiscoveredServices = async () => {
     if (!isDiscoverSelectionValid.value || !discoveredData.value) return;
-    const candidates = selectedServices.value.map((service) => ({
-      path: service.detail.rule.path?.trim() || "",
+    const selected = selectedServices.value;
+    const candidates = selected.map((service) => ({
+      path: discoveryRouteKey(service.detail.rule.path || ""),
       target:
         `http://${resolveDiscoveredServiceHost(service)}:${service.port}/`.trim(),
     }));
     const { duplicatePaths, duplicateTargets } = validateBatchMappingDuplicates(
-      allMappings.value,
+      allMappings.value.map(({ path, target }) => ({
+        path: discoveryRouteKey(path),
+        target,
+      })),
       candidates,
     );
 
@@ -302,7 +300,7 @@ export const useReverseProxyDiscoverFlow = ({
       const nextMappings = [...allMappings.value];
       let defaultRoutePath: string | null = null;
 
-      for (const service of selectedServices.value) {
+      for (const service of selected) {
         const rule = service.detail.rule;
         const mapping = buildProxyMapping({
           path: rule.path,
@@ -335,9 +333,7 @@ export const useReverseProxyDiscoverFlow = ({
           defaultRoutePath,
           resetPage: true,
           onAfterPersist: () => {
-            toast.success(
-              messages.discoverSaveSuccess(selectedServices.value.length),
-            );
+            toast.success(messages.discoverSaveSuccess(selected.length));
             dismissDiscoverDialog();
           },
         },
@@ -346,6 +342,7 @@ export const useReverseProxyDiscoverFlow = ({
   };
 
   return {
+    onlyHttp200,
     discoveredData,
     dismissDiscoverDialog,
     handleDiscoverDialogOpenChange,

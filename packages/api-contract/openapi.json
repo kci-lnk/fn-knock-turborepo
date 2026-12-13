@@ -20348,6 +20348,10 @@
           "detail": {
             "$ref": "#/components/schemas/ScanDiscoverServiceDetailData"
           },
+          "firstSeenAtMs": {
+            "format": "int64",
+            "type": "integer"
+          },
           "host": {
             "type": "string"
           },

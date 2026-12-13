@@ -60,6 +60,27 @@ pub(super) fn ip_location_lock_key(ip: &str) -> String {
 }
 
 impl Store {
+    pub(crate) async fn discovery_first_seen(
+        &self,
+        endpoint: String,
+        now_ms: i64,
+    ) -> crate::storage::StorageResult<i64> {
+        self.manager
+            .call(move |conn| {
+                conn.execute(
+                    "INSERT INTO discovery_history(endpoint, first_seen_at_ms) VALUES (?1, ?2)
+                 ON CONFLICT(endpoint) DO NOTHING",
+                    (&endpoint, now_ms),
+                )?;
+                Ok(conn.query_row(
+                    "SELECT first_seen_at_ms FROM discovery_history WHERE endpoint = ?1",
+                    [endpoint],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+    }
+
     pub async fn scanner_settings_raw(&self) -> crate::storage::StorageResult<Option<Value>> {
         Ok(self
             .manager

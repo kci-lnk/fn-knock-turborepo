@@ -216,6 +216,9 @@ async fn import_backup_payload(
         .await
         .map_err(|error| BackupImportError::internal(error.to_string()))?;
 
+    // Do not let the certificate worker pair restored targets or keys with
+    // pre-restore credentials, including while a failed import rolls back.
+    let ssl_guard = state.gateway.ssl_update_lock.lock().await;
     let previous_snapshot_at_ms = time_utils::now_ms();
     let previous_entries = state
         .storage
@@ -302,7 +305,10 @@ async fn import_backup_payload(
         )));
     }
 
-    if let Err(error) = panel_sync::clear_credentials_after_backup_restore(state).await {
+    if let Err(error) = panel_sync::clear_credentials_after_backup_restore(state)
+        .await
+        .and_then(|()| crate::ssl::knock::clear_credentials(state))
+    {
         let rollback_detail = rollback_backup_import_with_credentials(
             state,
             &previous_entries,
@@ -315,10 +321,11 @@ async fn import_backup_payload(
         ownership_result.map_err(|error| BackupImportError::internal(error.to_string()))?;
         release_result.map_err(|error| BackupImportError::internal(error.to_string()))?;
         return Err(BackupImportError::internal(format!(
-            "Panel sync credentials could not be cleared after backup restore: {error}{rollback_detail}"
+            "Sync credentials could not be cleared after backup restore: {error}{rollback_detail}"
         )));
     }
 
+    drop(ssl_guard);
     let (mut warnings, synced_steps) =
         sync_runtime_after_import(state, translator, &previous_config).await;
     let ownership_result = host_mappings_lease.ensure_owned().await;

@@ -257,6 +257,11 @@ function validateContract(openapiPath) {
     ["post /api/admin/ssl/activate", "SslCertificateActivateBodyData"],
     ["post /api/admin/ssl/deployment-mode", "SslDeploymentModeBodyData"],
     ["delete /api/admin/ssl", null],
+    ["get /api/admin/ssl/knock-targets", null],
+    ["post /api/admin/ssl/knock-targets", "KnockInput"],
+    ["post /api/admin/ssl/knock-targets/test", "KnockInput"],
+    ["delete /api/admin/ssl/knock-targets/{id}", null],
+    ["post /api/admin/ssl/knock-targets/{id}/push/{stream}", null],
     ["get /api/admin/ssl/external-bindings", null],
     ["get /api/admin/ssl/external-bindings/lan", null],
     [
@@ -1584,11 +1589,11 @@ function validateContract(openapiPath) {
       "BACKEND_PORT",
     ) !== true ||
     JSON.stringify(externalBinding.properties?.provider?.enum) !==
-      JSON.stringify(["certd", "acme_sh", "lego", "certbot"]) ||
+      JSON.stringify(["certd", "acme_sh", "lego", "certbot", "knock"]) ||
     JSON.stringify(externalBindingCreate.properties?.provider?.enum) !==
-      JSON.stringify(["certd", "acme_sh", "lego", "certbot"]) ||
+      JSON.stringify(["certd", "acme_sh", "lego", "certbot", "knock"]) ||
     JSON.stringify(externalBinding.properties?.setup_kind?.enum) !==
-      JSON.stringify(["webhook", "deploy_hook"]) ||
+      JSON.stringify(["webhook", "deploy_hook", "knock"]) ||
     JSON.stringify(externalBinding.properties?.public_deploy_status?.enum) !==
       JSON.stringify(["ready", "auth_host_unconfigured", "https_required"]) ||
     ![

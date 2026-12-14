@@ -130,6 +130,11 @@ pub(super) fn normalize_managed_certificate(value: Value) -> Option<Value> {
     {
         object.insert("source_ref_id".to_string(), json!(source_ref_id));
     }
+    for field in ["knock_path", "push_refs"] {
+        if let Some(items) = value.get(field).and_then(Value::as_array) {
+            object.insert(field.into(), Value::Array(items.clone()));
+        }
+    }
     object.insert("cert".to_string(), json!(cert));
     object.insert("key".to_string(), json!(key));
     object.insert("created_at".to_string(), json!(created_at));
@@ -137,8 +142,10 @@ pub(super) fn normalize_managed_certificate(value: Value) -> Option<Value> {
     Some(Value::Object(object))
 }
 
-pub(super) fn mirror_active_ssl_certificate(ssl: &Value, active_id: Option<&str>) -> Value {
-    let normalized = normalize_ssl_config(Some(ssl));
+// All callers start with a normalized library. After a removal the legacy
+// mirror may still contain the deleted pair. Re-running legacy migration here
+// would import that pair again, potentially reviving its push subscription.
+pub(super) fn mirror_active_ssl_certificate(normalized: Value, active_id: Option<&str>) -> Value {
     let active = active_id
         .map(str::trim)
         .filter(|value| !value.is_empty())

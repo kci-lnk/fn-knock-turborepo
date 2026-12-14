@@ -449,9 +449,19 @@ fn backup_base64_decode_checks_padded_size_before_allocating() {
     assert_eq!(error.message, "Backup archive base64 is invalid");
 }
 
+fn seed_knock_push_credential(state: &AppState) -> crate::infra::credentials::CredentialStore {
+    let store = crate::infra::credentials::CredentialStore::with_directory(
+        state.settings.data_dir.join("knock-ssl"),
+        "knock-ssl",
+    );
+    store.write("target", "local-token").unwrap();
+    store
+}
+
 #[tokio::test]
 async fn clear_all_data_requires_the_localized_confirmation_phrase() {
     let (_directory, state) = maintenance_test_state().await;
+    let knock_store = seed_knock_push_credential(&state);
     let automatic_directory = automatic_backup_directory(&state);
     std::fs::create_dir_all(&automatic_directory).expect("create automatic backup directory");
     let automatic_file = automatic_directory.join("preserved.knock");
@@ -472,6 +482,7 @@ async fn clear_all_data_requires_the_localized_confirmation_phrase() {
         |_| async { Ok(()) },
     )
     .await;
+    assert!(knock_store.configured("target"));
     assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
     assert_eq!(
         state
@@ -499,6 +510,7 @@ async fn clear_all_data_requires_the_localized_confirmation_phrase() {
         },
     )
     .await;
+    assert!(!knock_store.configured("target"));
     assert_eq!(accepted.status(), StatusCode::OK);
     assert!(
         state
@@ -1160,7 +1172,7 @@ fn automatic_backup_defaults_and_validation_are_stable() {
     for (interval_hours, retention_days) in [(0, 7), (8761, 7), (24, 0), (24, 3651)] {
         assert!(
             validate_automatic_backup_config(&UpdateAutomaticBackupBody {
-            email: None,
+                email: None,
                 enabled: true,
                 interval_hours,
                 retention_days,
@@ -1546,6 +1558,7 @@ async fn failed_automatic_backup_records_an_hourly_retry() {
 #[tokio::test]
 async fn backup_restore_preserves_automatic_backup_settings_atomically() {
     let (_directory, state) = maintenance_test_state().await;
+    let knock_store = seed_knock_push_credential(&state);
     state
         .storage
         .store
@@ -1582,6 +1595,7 @@ async fn backup_restore_preserves_automatic_backup_settings_atomically() {
     let result = import_backup_archive_buffer(&state, archive.buffer.into_bytes(), &translator)
         .await
         .expect("restore backup");
+    assert!(!knock_store.configured("target"));
     assert_eq!(result["imported_keys"], json!(1));
     assert_eq!(
         state

@@ -21,6 +21,13 @@ const PUBLIC_CERTIFICATE_DEPLOY_PATH_PREFIX: &str = "/__certificates__";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct ExternalCertificateBinding {
+    #[serde(default)]
+    activate_first: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    superseded: BTreeSet<String>,
+    // Only the request-local clone carries the incoming path and child ID.
+    #[serde(skip)]
+    knock_path: Vec<String>,
     id: String,
     name: String,
     provider: String,
@@ -55,6 +62,7 @@ struct ExternalCertificateBinding {
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub(super) struct ExternalCertificateBindingData {
+    activate_first: bool,
     id: String,
     name: String,
     provider: String,
@@ -97,6 +105,7 @@ pub(super) struct ExternalCertificateBindingCredentialData {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub(super) struct ExternalCertificateBindingCreateBody {
+    activate_first: Option<bool>,
     name: String,
     provider: Option<String>,
 }
@@ -130,8 +139,8 @@ pub(super) struct ExternalCertificateDeployData {
 }
 
 #[derive(Debug)]
-struct CertificateMetadata {
-    fingerprint_sha256: String,
+pub(super) struct CertificateMetadata {
+    pub(super) fingerprint_sha256: String,
     valid_to: String,
     not_after_ms: i64,
     dns_names: Vec<String>,
@@ -145,6 +154,7 @@ struct ExternalCertificateProviderAdapter {
 
 #[derive(Clone, Copy)]
 enum ExternalCertificateProviderSetup {
+    Knock,
     Webhook {
         request_method: &'static str,
         request_body_template: &'static str,
@@ -230,6 +240,10 @@ const CERTBOT_PROVIDER_ADAPTER: ExternalCertificateProviderAdapter =
     };
 
 const EXTERNAL_CERTIFICATE_PROVIDER_ADAPTERS: &[ExternalCertificateProviderAdapter] = &[
+    ExternalCertificateProviderAdapter {
+        id: "knock",
+        setup: ExternalCertificateProviderSetup::Knock,
+    },
     CERTD_PROVIDER_ADAPTER,
     ACME_SH_PROVIDER_ADAPTER,
     LEGO_PROVIDER_ADAPTER,
@@ -488,6 +502,7 @@ fn binding_view(
         script_template,
         usage_instructions,
     ) = match adapter.setup {
+        ExternalCertificateProviderSetup::Knock => ("knock", None, None, None, None, None),
         ExternalCertificateProviderSetup::Webhook {
             request_method,
             request_body_template,
@@ -529,6 +544,7 @@ fn binding_view(
         })
         .collect();
     ExternalCertificateBindingData {
+        activate_first: binding.activate_first,
         id: binding.id.clone(),
         name: binding.name.clone(),
         provider: adapter.id.to_string(),
@@ -707,7 +723,7 @@ pub(super) fn normalized_request_host(headers: &HeaderMap) -> Option<String> {
     (!host.is_empty()).then_some(host)
 }
 
-fn certificate_metadata(cert: &str) -> Result<CertificateMetadata, String> {
+pub(super) fn certificate_metadata(cert: &str) -> Result<CertificateMetadata, String> {
     let mut remaining = cert.as_bytes();
     let mut leaf = None;
     let mut chain = Vec::new();
@@ -750,6 +766,14 @@ fn certificate_metadata(cert: &str) -> Result<CertificateMetadata, String> {
         return Err("Certificate chain is empty".to_string());
     };
     validate_certificate_chain(&chain)?;
+    leaf_metadata(cert, &leaf_der, not_after_ms)
+}
+
+fn leaf_metadata(
+    cert: &str,
+    leaf_der: &[u8],
+    not_after_ms: i64,
+) -> Result<CertificateMetadata, String> {
     let info = parse_cert_info(cert)
         .ok_or_else(|| "Certificate metadata could not be parsed".to_string())?;
     let dns_names = certificate_info_dns_names(&info);
@@ -759,7 +783,7 @@ fn certificate_metadata(cert: &str) -> Result<CertificateMetadata, String> {
         );
     }
     Ok(CertificateMetadata {
-        fingerprint_sha256: crate::crypto_utils::sha256_hex_bytes(&leaf_der),
+        fingerprint_sha256: crate::crypto_utils::sha256_hex_bytes(leaf_der),
         valid_to: time_utils::iso_from_ms(not_after_ms),
         not_after_ms,
         dns_names,
@@ -836,10 +860,13 @@ fn normalized_domain_set(values: &[String]) -> BTreeSet<String> {
 }
 
 fn stored_certificate_metadata(certificate: &Value) -> Option<CertificateMetadata> {
-    certificate
-        .get("cert")
-        .and_then(Value::as_str)
-        .and_then(|cert| certificate_metadata(cert).ok())
+    // Match the stored leaf even when it has expired or the local CA is
+    // stored separately. Incoming material still requires full validation.
+    let cert = certificate.get("cert")?.as_str()?;
+    let (_, pem) = parse_x509_pem(cert.as_bytes()).ok()?;
+    let leaf = pem.parse_x509().ok()?;
+    let expires = leaf.validity().not_after.timestamp().saturating_mul(1000);
+    leaf_metadata(cert, &pem.contents, expires).ok()
 }
 
 fn prepare_external_certificate_update(
@@ -910,7 +937,7 @@ fn prepare_external_certificate_update(
         .unwrap_or("")
         .to_string();
     let is_active = active_id == binding.certificate_id
-        || active_id.is_empty()
+        || (active_id.is_empty() && (binding.provider != "knock" || binding.activate_first))
         || takeover.replaced_certificate_ids.contains(&active_id);
 
     if let Some(existing) = existing.as_ref() {
@@ -955,6 +982,28 @@ fn prepare_external_certificate_update(
     if let Some(primary_domain) = metadata.dns_names.first() {
         certificate.insert("primary_domain".to_string(), json!(primary_domain));
     }
+    // Store lineage with the SSL record so takeover and rollback are atomic.
+    // Downstream subscriptions keep their original IDs after ownership changes.
+    let mut refs = BTreeSet::new();
+    for item in &certificates {
+        let Some(id) = item["id"].as_str() else {
+            continue;
+        };
+        if takeover.replaced_certificate_ids.contains(id) {
+            refs.insert(id.to_owned());
+        } else if id != binding.certificate_id {
+            continue;
+        }
+        if let Some(previous) = item["push_refs"].as_array() {
+            refs.extend(previous.iter().filter_map(Value::as_str).map(str::to_owned));
+        }
+    }
+    if !refs.is_empty() {
+        certificate.insert("push_refs".into(), json!(refs));
+    }
+    if !binding.knock_path.is_empty() {
+        certificate.insert("knock_path".into(), json!(binding.knock_path));
+    }
     certificate.insert("cert".to_string(), json!(cert));
     certificate.insert("key".to_string(), json!(key));
     certificate.insert("created_at".to_string(), json!(created_at));
@@ -971,12 +1020,11 @@ fn prepare_external_certificate_update(
     let mut next_ssl = ssl;
     next_ssl["certificates"] = Value::Array(next_certificates);
     if is_active {
-        next_ssl["cert"] = json!(cert);
-        next_ssl["key"] = json!(key);
-        next_ssl = mirror_active_ssl_certificate(&next_ssl, Some(&binding.certificate_id));
+        next_ssl = mirror_active_ssl_certificate(next_ssl, Some(&binding.certificate_id));
     }
-    let should_sync_gateway =
-        is_active || next_ssl.get("deployment_mode").and_then(Value::as_str) == Some("multi_sni");
+    let should_sync_gateway = is_active
+        || ((!active_id.is_empty() || binding.provider != "knock")
+            && next_ssl.get("deployment_mode").and_then(Value::as_str) == Some("multi_sni"));
     Ok((next_ssl, true, should_sync_gateway, is_active, takeover))
 }
 
@@ -1154,6 +1202,16 @@ fn disable_superseded_external_bindings(
     let now = time_utils::now_iso();
     let mut disabled = 0;
     for (index, binding) in bindings.iter_mut().enumerate() {
+        if binding.provider == "knock" {
+            // Retire just this child, including transfers within one endpoint.
+            let prefix = format!("{}_", binding.certificate_id);
+            for id in &takeover.replaced_certificate_ids {
+                if id.starts_with(&prefix) && binding.superseded.insert(id.clone()) {
+                    disabled += 1;
+                }
+            }
+            continue;
+        }
         if index == current_binding_index
             || !binding.enabled
             || !takeover
@@ -1254,6 +1312,9 @@ pub(super) async fn create_external_certificate_binding(
     let token = new_deployment_token();
     let now = time_utils::now_iso();
     let binding = ExternalCertificateBinding {
+        activate_first: provider == "knock" && body.activate_first.unwrap_or_default(),
+        superseded: BTreeSet::new(),
+        knock_path: vec![],
         id: id.clone(),
         name,
         provider,
@@ -1467,20 +1528,59 @@ async fn deploy_external_certificate_inner(
         Ok(bindings) => bindings,
         Err(error) => return ExternalDeployError::Storage(error.to_string()).into_response(),
     };
-    if let Err(error) = authorized_binding_index(&initial_bindings, &binding_id, &supplied_token) {
-        return error.into_response();
-    }
+    let initial = match authorized_binding_index(&initial_bindings, &binding_id, &supplied_token) {
+        Ok(index) => &initial_bindings[index],
+        Err(error) => return error.into_response(),
+    };
     let body = match to_bytes(request.into_body(), EXTERNAL_CERTIFICATE_BODY_LIMIT).await {
         Ok(body) => body,
         Err(_) => return ExternalDeployError::PayloadTooLarge.into_response(),
     };
-    let body: ExternalCertificateDeployBody = match serde_json::from_slice(&body) {
-        Ok(body) => body,
-        Err(_) => {
-            return response::error(
-                StatusCode::BAD_REQUEST,
-                "Invalid certificate deployment request body",
-            );
+    let mut child = None;
+    let body: ExternalCertificateDeployBody = if initial.provider == "knock" {
+        let Ok(packet) = serde_json::from_slice::<knock::Packet>(&body) else {
+            return ExternalDeployError::BadRequest("Invalid Knock packet".into()).into_response();
+        };
+        let local = match knock::identity(&state) {
+            Ok(id) => id,
+            Err(e) => return ExternalDeployError::Storage(e).into_response(),
+        };
+        match packet {
+            knock::Packet::Probe => {
+                return response::ok(json!({"protocol":knock::PROTOCOL,"instance":local}))
+                    .into_response();
+            }
+            knock::Packet::Deploy {
+                destination,
+                stream,
+                mut path,
+                material,
+            } => {
+                if destination != local {
+                    return ExternalDeployError::Conflict("Knock destination changed".into())
+                        .into_response();
+                }
+                if !knock::accept_path(&path, &local) || !knock::valid_id(&stream) {
+                    return ExternalDeployError::Conflict("Invalid or circular Knock route".into())
+                        .into_response();
+                }
+                path.push(local);
+                child = Some((stream, path));
+                ExternalCertificateDeployBody {
+                    cert: material.cert,
+                    key: material.key,
+                }
+            }
+        }
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(body) => body,
+            Err(_) => {
+                return response::error(
+                    StatusCode::BAD_REQUEST,
+                    "Invalid certificate deployment request body",
+                );
+            }
         }
     };
     let validated = validate_external_certificate(&body);
@@ -1497,7 +1597,15 @@ async fn deploy_external_certificate_inner(
         Ok(index) => index,
         Err(error) => return error.into_response(),
     };
-    let binding = bindings[binding_index].clone();
+    let mut binding = bindings[binding_index].clone();
+    if let Some((stream, path)) = child {
+        binding.certificate_id = format!("{}_{stream}", binding.certificate_id);
+        if binding.superseded.contains(&binding.certificate_id) {
+            return ExternalDeployError::Conflict("Knock certificate was superseded".into())
+                .into_response();
+        }
+        binding.knock_path = path;
+    }
     let (cert, key, metadata) = match validated {
         Ok(validated) => validated,
         Err(error) => {
@@ -1517,6 +1625,9 @@ async fn deploy_external_certificate_inner(
             return error.into_response();
         }
     };
+    if binding.provider == "knock" {
+        binding.name = format!("{} · {}", binding.name, metadata.dns_names[0]);
+    }
     let prepared = match prepare_and_store_external_certificate(
         &state, &binding, &cert, &key, &metadata,
     )
@@ -1729,6 +1840,9 @@ mod tests {
 
     fn test_binding() -> ExternalCertificateBinding {
         ExternalCertificateBinding {
+            activate_first: false,
+            superseded: BTreeSet::new(),
+            knock_path: vec![],
             id: "binding-1".to_string(),
             name: "Certd example.com".to_string(),
             provider: "certd".to_string(),
@@ -2026,6 +2140,75 @@ mod tests {
     }
 
     #[test]
+    fn knock_takes_over_local_ca_leaf_without_accepting_an_incomplete_upload() {
+        let mut binding = test_binding();
+        binding.provider = "knock".into();
+        let ca = test_ca();
+        let (leaf, key) = generated_signed_certificate(&ca);
+        assert!(certificate_metadata(&leaf).is_err());
+        let config = json!({"ssl":{"certificates":[
+            {"id":"local","source":"ca","cert":leaf,"key":key}
+        ]}});
+        let (cert, key) = generated_certificate(&["example.com"]);
+        let meta = certificate_metadata(&cert).unwrap();
+        let (ssl, _, _, _, takeover) =
+            prepare_external_certificate_update(&config, &binding, &cert, &key, &meta).unwrap();
+        assert!(takeover.replaced_certificate_ids.contains("local"));
+        assert_eq!(ssl["certificates"].as_array().unwrap().len(), 1);
+        assert_eq!(ssl["certificates"][0]["push_refs"], json!(["local"]));
+    }
+
+    #[test]
+    fn knock_first_certificate_policy_and_per_stream_takeover() {
+        let mut endpoint = test_binding();
+        endpoint.provider = "knock".into();
+        let mut request = endpoint.clone();
+        request.certificate_id.push_str("_one");
+        let (cert, key) = generated_certificate(&["first.example.com"]);
+        let meta = certificate_metadata(&cert).unwrap();
+        let (stored, _, sync, active, _) =
+            prepare_external_certificate_update(&json!({}), &request, &cert, &key, &meta).unwrap();
+        assert!(!active && !sync);
+        assert_eq!(stored["active_cert_id"], "");
+        request.activate_first = true;
+        let (first, _, sync, active, _) =
+            prepare_external_certificate_update(&json!({}), &request, &cert, &key, &meta).unwrap();
+        assert!(sync && active);
+        assert_eq!(first["active_cert_id"], request.certificate_id);
+        let mut second = request.clone();
+        second.certificate_id = format!("{}_two", endpoint.certificate_id);
+        let (cert2, key2) = generated_certificate(&["second.example.com"]);
+        let meta2 = certificate_metadata(&cert2).unwrap();
+        let (both, _, sync, active, _) = prepare_external_certificate_update(
+            &json!({"ssl":first}),
+            &second,
+            &cert2,
+            &key2,
+            &meta2,
+        )
+        .unwrap();
+        assert!(!active && !sync);
+        assert_eq!(both["active_cert_id"], request.certificate_id);
+        let mut third = request.clone();
+        third.certificate_id = format!("{}_three", endpoint.certificate_id);
+        let (next, _, sync, active, takeover) =
+            prepare_external_certificate_update(&json!({"ssl":both}), &third, &cert, &key, &meta)
+                .unwrap();
+        assert!(sync && active);
+        assert_eq!(next["active_cert_id"], third.certificate_id);
+        assert_eq!(next["certificates"].as_array().unwrap().len(), 2);
+        let mut bindings = vec![endpoint.clone()];
+        assert_eq!(
+            disable_superseded_external_bindings(&mut bindings, 0, &takeover, &endpoint.id),
+            1
+        );
+        assert!(bindings[0].enabled);
+        assert!(bindings[0].superseded.contains(&request.certificate_id));
+        assert!(!bindings[0].superseded.contains(&second.certificate_id));
+        assert!(!bindings[0].superseded.contains(&third.certificate_id));
+    }
+
+    #[test]
     fn stable_slot_is_idempotent_and_preserves_certificate_role() {
         let binding = test_binding();
         let (cert, key) = generated_certificate(&["example.com"]);
@@ -2240,6 +2423,7 @@ mod tests {
         let created = create_external_certificate_binding(
             State(state.clone()),
             Json(ExternalCertificateBindingCreateBody {
+                activate_first: None,
                 name: "Certd production".to_string(),
                 provider: Some("certd".to_string()),
             }),

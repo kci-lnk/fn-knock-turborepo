@@ -22,6 +22,7 @@ const PROVIDER_NAMES = {
   acme_sh: "acme.sh",
   lego: "lego",
   certbot: "Certbot",
+  knock: "Knock",
 } as const satisfies Record<ExternalCertificateBinding["provider"], string>;
 
 export function useExternalCertificateBindings() {
@@ -31,6 +32,7 @@ export function useExternalCertificateBindings() {
   const credential = ref<ExternalCertificateBindingCredential | null>(null);
   const provider = ref<ExternalCertificateBinding["provider"]>("certd");
   const bindingName = ref("Certd");
+  const activateFirst = ref(false);
   const isLoading = ref(true);
   const isCreating = ref(false);
   const pendingBindingId = ref<string | null>(null);
@@ -60,6 +62,12 @@ export function useExternalCertificateBindings() {
       const localUrl = localDeployUrl(value.binding);
       const deployUrl =
         selectedDeployUrl.value || preferredDeployUrl(value.binding);
+      if (value.binding.provider === "knock") {
+        return [
+          { label: t("admin.certConfig.externalUrlLabel"), value: deployUrl },
+          { label: "Token", value: value.token },
+        ].filter((field) => field.value);
+      }
       const lanSelected = value.binding.lan_deploy_urls.includes(deployUrl);
       if (value.binding.setup_kind === "deploy_hook") {
         const script = renderDeployHook(
@@ -148,6 +156,7 @@ export function useExternalCertificateBindings() {
         label: `${t("admin.certConfig.externalEndpointLan")} · ${url}`,
       });
     }
+    if (binding.provider === "knock") return options;
     const local = localDeployUrl(binding);
     options.push({
       value: local,
@@ -262,7 +271,9 @@ export function useExternalCertificateBindings() {
       const result = await ConfigAPI.createExternalCertificateBinding(
         name,
         provider.value,
+        activateFirst.value,
       );
+      activateFirst.value = false;
       credential.value = result;
       replaceBinding(result.binding);
       toast.success(t("admin.certConfig.externalCreateSuccess"));
@@ -408,6 +419,7 @@ export function useExternalCertificateBindings() {
     loadBindings,
     pendingBindingId,
     provider,
+    activateFirst,
     providerOptions,
     deployUrlOptions,
     selectedDeployUrl,
@@ -438,7 +450,9 @@ function preferredDeployUrl(binding: ExternalCertificateBinding) {
   }
   return binding.lan_deploy_status === "ready" && binding.lan_deploy_urls[0]
     ? binding.lan_deploy_urls[0]
-    : localDeployUrl(binding);
+    : binding.provider === "knock"
+      ? ""
+      : localDeployUrl(binding);
 }
 
 function bindingDeployUrls(binding: ExternalCertificateBinding) {

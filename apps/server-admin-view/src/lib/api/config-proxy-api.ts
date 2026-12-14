@@ -333,19 +333,19 @@ export const configProxyApi = {
   async clearSSLCertificateLibrary(): Promise<void> {
     await apiClient.delete("/ssl/certificates");
   },
-  async getExternalCertificateBindings(): Promise<
-    ExternalCertificateBinding[]
-  > {
+  async getExternalCertificateBindings(): Promise<ExternalCertificateBinding[]> {
     const res = await apiClient.get("/ssl/external-bindings");
     return res.data.data || [];
   },
   async createExternalCertificateBinding(
     name: string,
     provider: ExternalCertificateBinding["provider"],
+    activateFirst = false,
   ): Promise<ExternalCertificateBindingCredential> {
     const payload = {
       name,
       provider,
+      ...(provider === "knock" ? { activate_first: activateFirst } : {}),
     } satisfies ExternalCertificateBindingCreateBody;
     const res = await apiClient.post("/ssl/external-bindings", payload);
     return res.data.data;

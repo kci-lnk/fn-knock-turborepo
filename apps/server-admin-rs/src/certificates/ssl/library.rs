@@ -138,7 +138,7 @@ async fn save_ssl_certificate_locked(
         && managed["key"] == key
     {
         if activate && ssl["active_cert_id"] != id {
-            config["ssl"] = mirror_active_ssl_certificate(&ssl, Some(&id));
+            config["ssl"] = mirror_active_ssl_certificate(ssl, Some(&id));
             state.storage.store.save_config(&config).await?;
             crate::fnos_certificate_sync::notify_certificate_library_changed(state);
         }
@@ -198,6 +198,9 @@ async fn save_ssl_certificate_locked(
     if let Some(source_ref_id) = source_ref_id {
         next.insert("source_ref_id".to_string(), json!(source_ref_id));
     }
+    if let Some(refs) = existing.as_ref().and_then(|item| item.get("push_refs")) {
+        next.insert("push_refs".into(), refs.clone());
+    }
     next.insert("cert".to_string(), json!(cert));
     next.insert("key".to_string(), json!(key));
     next.insert("created_at".to_string(), json!(created_at));
@@ -209,15 +212,8 @@ async fn save_ssl_certificate_locked(
     certificates.insert(0, next.clone());
     let mut next_ssl = ssl;
     next_ssl["certificates"] = Value::Array(certificates);
-    if activate {
-        let id = next.get("id").and_then(Value::as_str).unwrap_or("");
-        // Keep the legacy mirror aligned before normalization runs inside
-        // `mirror_active_ssl_certificate`. Otherwise replacing an active
-        // certificate in place makes the stale PEM pair look like an
-        // unrelated legacy certificate and inserts a duplicate library item.
-        next_ssl["cert"] = next.get("cert").cloned().unwrap_or_else(|| json!(""));
-        next_ssl["key"] = next.get("key").cloned().unwrap_or_else(|| json!(""));
-        next_ssl = mirror_active_ssl_certificate(&next_ssl, Some(id));
+    if activate || next_ssl["active_cert_id"] == id {
+        next_ssl = mirror_active_ssl_certificate(next_ssl, Some(&id));
     }
     config["ssl"] = next_ssl;
     state.storage.store.save_config(&config).await?;
@@ -420,7 +416,7 @@ pub(super) async fn set_active_ssl_certificate(
     if normalized_id.is_some() && candidate.is_none() {
         return Ok(None);
     }
-    config["ssl"] = mirror_active_ssl_certificate(&ssl, normalized_id);
+    config["ssl"] = mirror_active_ssl_certificate(ssl, normalized_id);
     state.storage.store.save_config(&config).await?;
     Ok(candidate)
 }
@@ -457,7 +453,7 @@ pub(super) async fn delete_ssl_certificate(
     );
     let removed_active = active_id == id;
     next_ssl = mirror_active_ssl_certificate(
-        &next_ssl,
+        next_ssl,
         if removed_active {
             None
         } else {
@@ -524,7 +520,7 @@ pub(crate) async fn delete_acme_ssl_certificates(
     let mut next_ssl = ssl;
     next_ssl["certificates"] = Value::Array(kept);
     next_ssl = mirror_active_ssl_certificate(
-        &next_ssl,
+        next_ssl,
         if removed_active {
             None
         } else {
@@ -542,7 +538,7 @@ pub(super) async fn clear_ssl_certificate_library(state: &AppState) -> anyhow::R
     let mut config = state.storage.store.get_config().await?;
     let mut ssl = normalize_ssl_config(config.get("ssl"));
     ssl["certificates"] = json!([]);
-    config["ssl"] = mirror_active_ssl_certificate(&ssl, None);
+    config["ssl"] = mirror_active_ssl_certificate(ssl, None);
     state.storage.store.save_config(&config).await?;
     crate::fnos_certificate_sync::notify_certificate_library_changed(state);
     Ok(())
@@ -552,7 +548,7 @@ pub(super) async fn clear_active_ssl(state: &AppState) -> anyhow::Result<()> {
     let _guard = state.gateway.ssl_update_lock.lock().await;
     let mut config = state.storage.store.get_config().await?;
     let ssl = normalize_ssl_config(config.get("ssl"));
-    config["ssl"] = mirror_active_ssl_certificate(&ssl, None);
+    config["ssl"] = mirror_active_ssl_certificate(ssl, None);
     state.storage.store.save_config(&config).await?;
     Ok(())
 }

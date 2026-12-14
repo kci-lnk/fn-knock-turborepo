@@ -36,6 +36,7 @@ mod ca;
 mod deployment;
 mod external;
 mod handlers;
+pub(crate) mod knock;
 mod lan;
 mod library;
 mod normalize;
@@ -300,6 +301,7 @@ pub fn ssl_routes() -> Router<AppState> {
 
 pub(crate) fn ssl_openapi_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .merge(knock::routes())
         .routes(routes!(status))
         .routes(routes!(shared_files))
         .routes(routes!(shared_file_content))

@@ -83,6 +83,11 @@ describe("SSL certificate API contract", () => {
       ["post", "/api/admin/ssl/activate"],
       ["post", "/api/admin/ssl/deployment-mode"],
       ["delete", "/api/admin/ssl"],
+      ["get", "/api/admin/ssl/knock-targets"],
+      ["post", "/api/admin/ssl/knock-targets"],
+      ["post", "/api/admin/ssl/knock-targets/test"],
+      ["delete", "/api/admin/ssl/knock-targets/{id}"],
+      ["post", "/api/admin/ssl/knock-targets/{id}/push/{stream}"],
       ["get", "/api/admin/ssl/external-bindings"],
       ["post", "/api/admin/ssl/external-bindings"],
       ["patch", "/api/admin/ssl/external-bindings/{id}"],
@@ -139,7 +144,7 @@ describe("SSL certificate API contract", () => {
           operation.tags?.includes("ssl"),
       ),
     );
-    assert.equal(sslOperations.length, 30);
+    assert.equal(sslOperations.length, 35);
     assert.ok(contract.paths["/api/admin/ssl/external-bindings/lan"].get);
     assert.ok(contract.paths["/api/admin/ssl/external-bindings/lan"].put);
     for (const operation of sslOperations) {
@@ -161,6 +166,19 @@ describe("SSL certificate API contract", () => {
       JSON.stringify(contract),
       /-----BEGIN(?: [A-Z]+)? PRIVATE KEY-----/u,
     );
+  });
+
+  it("separates Knock target credentials from per-certificate results", () => {
+    const { KnockTarget, KnockInput, KnockSubscription } = contract.components.schemas;
+    assert.equal(KnockInput.properties?.token?.writeOnly, true);
+    assert.ok(KnockInput.required?.includes("certificate_ids"));
+    assert.ok(KnockTarget.required?.includes("subscriptions"));
+    assert.ok(KnockSubscription.required?.includes("stream"));
+    for (const schema of [KnockTarget, KnockSubscription]) {
+      for (const field of ["token", "key", "cert"]) {
+        assert.equal(schema.properties?.[field], undefined);
+      }
+    }
   });
 
   it("keeps external deployment credentials scoped and write-only", () => {
@@ -203,10 +221,12 @@ describe("SSL certificate API contract", () => {
       "acme_sh",
       "lego",
       "certbot",
+      "knock",
     ]);
     assert.deepEqual(binding.properties?.setup_kind?.enum, [
       "webhook",
       "deploy_hook",
+      "knock",
     ]);
     assert.deepEqual(binding.properties?.public_deploy_status?.enum, [
       "ready",

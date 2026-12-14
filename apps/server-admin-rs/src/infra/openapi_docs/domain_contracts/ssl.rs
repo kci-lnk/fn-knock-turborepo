@@ -166,6 +166,7 @@ pub(super) struct SslCertificateSaveData {
 
 #[derive(Serialize, ToSchema)]
 pub(super) struct ExternalCertificateBindingCreateBodyData {
+    activate_first: Option<bool>,
     name: String,
     provider: Option<String>,
 }
@@ -194,6 +195,7 @@ pub(super) struct LanCertificateDeploymentData {
 
 #[derive(Serialize, ToSchema)]
 pub(super) struct ExternalCertificateBindingData {
+    activate_first: bool,
     id: String,
     name: String,
     provider: String,

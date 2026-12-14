@@ -102,6 +102,7 @@ pub struct GatewayState {
     /// concurrently with manual and ACME updates, so their read-modify-write
     /// sequences must share one owner.
     pub ssl_update_lock: Mutex<()>,
+    pub knock_push_notify: tokio::sync::Notify,
     /// Serializes ACME configuration, certificate commits, and file output.
     pub acme_output_lock: Arc<Mutex<()>>,
     /// Serializes SSL gateway calls and lets every caller converge a stale
@@ -177,6 +178,7 @@ impl GatewayState {
         Self {
             client,
             ssl_update_lock: Mutex::new(()),
+            knock_push_notify: tokio::sync::Notify::new(),
             acme_output_lock: Arc::new(Mutex::new(())),
             ssl_deployment_lock: Mutex::new(()),
             host_mappings_update_lock: Mutex::new(()),

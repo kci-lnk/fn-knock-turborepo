@@ -14,7 +14,7 @@ export interface paths {
         get?: never;
         /**
          * 通过网关保留路径部署外部证书
-         * @description 该保留路径可由 HTTPS 鉴权域或管理员显式允许的 RFC1918 IPv4 命中。局域网 IP 入口要求 HTTPS 和私网真实对端，并复用默认证书；调用工具需要按管理员选择使用 `-k` 处理名称不匹配。它与本机兼容接口使用相同的绑定专用 Bearer Token、1 MiB 限制、证书校验、同 SAN 接管、幂等与回滚逻辑；不接受管理会话，不暴露管理 API。绑定 Token 属于不限制 SAN 的证书管理员凭据。
+         * @description 该保留路径可由 HTTPS 鉴权域或管理员显式允许的 RFC1918 IPv4 命中。局域网 IP 入口要求 HTTPS 和私网真实对端，并复用默认证书；Knock 发送端要求证书受信任且匹配接收地址。它与本机兼容接口使用相同的绑定专用 Bearer Token、1 MiB 限制、证书校验、同 SAN 接管、幂等与回滚逻辑；不接受管理会话，不暴露管理 API。绑定 Token 属于不限制 SAN 的证书管理员凭据。Knock 入口使用独立报文，knock 为 probe 时仅返回协议和实例标识，deploy 时需同时提供目标实例标识 destination、stream、经过的实例列表 path 和包含 cert、key 的 material 对象。
          */
         put: operations["put_public_certificates_by_binding_id"];
         post?: never;
@@ -5717,7 +5717,7 @@ export interface paths {
         put?: never;
         /**
          * 创建外部证书部署绑定
-         * @description 创建一个稳定证书槽位和仅限该绑定使用的 Bearer Token。支持 `certd`、`acme_sh`、`lego` 和 `certbot`；适配器返回对应 Webhook 或部署钩子模板。Token 只在本次响应中显示，服务端仅持久化其哈希。首次成功部署在系统没有激活证书时自动激活，否则只加入证书库。
+         * @description 创建接收入口和专用 Bearer Token。Knock 入口可接收多张证书，activate_first 控制没有默认项时是否启用首张证书。其他来源仍使用单一槽位。接收端只保存 Token 哈希。
          */
         post: operations["post_api_admin_ssl_external_bindings"];
         delete?: never;
@@ -5788,6 +5788,90 @@ export interface paths {
          * @description 立即废止旧 Token 并生成新 Token。新 Token 只在本次响应中显示；轮换后需同步更新证书客户端的部署配置。
          */
         post: operations["post_api_admin_ssl_external_bindings_by_id_rotate_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/ssl/knock-targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查看证书推送目标
+         * @description 返回每个目标的证书同步状态、上次结果和重试时间，隐藏 Token。
+         */
+        get: operations["get_api_admin_ssl_knock_targets"];
+        put?: never;
+        /**
+         * 保存证书推送目标
+         * @description 验证接收入口并保存选中的证书。已选证书发生变化时自动推送。移除选择只停止推送。
+         */
+        post: operations["post_api_admin_ssl_knock_targets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/ssl/knock-targets/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 测试证书推送连接
+         * @description 检查 HTTPS、入口 Token 和协议版本，测试不发送证书或私钥。
+         */
+        post: operations["test_api_admin_ssl_knock_targets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/ssl/knock-targets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 移除证书推送目标
+         * @description 删除推送目标和本机凭据，保留下游已收到的证书。
+         */
+        delete: operations["delete_api_admin_ssl_knock_target"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/ssl/knock-targets/{id}/push/{stream}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 立即推送一张证书
+         * @description 将指定同步关系加入后台队列。请在目标列表查看结果。
+         */
+        post: operations["push_api_admin_ssl_knock_target"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10025,13 +10109,15 @@ export interface components {
         };
         /** @description 创建外部证书自动部署绑定的请求。 */
         ExternalCertificateBindingCreateBodyData: {
+            /** @description 仅适用于 Knock。没有默认证书时是否启用首张证书，默认关闭。 */
+            activate_first?: boolean | null;
             /** @description 管理员可识别的绑定名称，最长 80 个字符。 */
             name: string;
             /**
-             * @description 外部部署适配器：`certd`、`acme_sh`、`lego` 或 `certbot`；省略时默认使用 `certd`。
+             * @description 外部部署适配器：`certd`、`acme_sh`、`lego`、`certbot` 或 `knock`，省略时默认使用 `certd`。
              * @enum {string|null}
              */
-            provider?: "certd" | "acme_sh" | "lego" | "certbot" | null;
+            provider?: "certd" | "acme_sh" | "lego" | "certbot" | "knock" | null;
         };
         /** @description 创建或轮换绑定时一次性返回的凭据；离开响应后无法再次读取 Token。 */
         ExternalCertificateBindingCredentialData: {
@@ -10042,7 +10128,9 @@ export interface components {
         };
         /** @description 外部证书部署绑定的公开配置和最近部署状态，不包含 Token、PEM 或私钥。 */
         ExternalCertificateBindingData: {
-            /** @description 该绑定始终原位更新的稳定证书库条目标识符。 */
+            /** @description 没有默认证书时是否允许 Knock 入口启用首张证书。 */
+            activate_first: boolean;
+            /** @description 单证书入口的稳定记录 ID。Knock 入口使用此值作为前缀，每条同步关系有独立的证书 ID。 */
             certificate_id: string;
             created_at: string;
             /** @description 绑定专用的相对部署路径。 */
@@ -10094,7 +10182,7 @@ export interface components {
              * @description 外部部署提供方。适配器只负责生成原生接入配置，验证、存储和网关事务由统一部署服务处理。
              * @enum {string}
              */
-            provider: "certd" | "acme_sh" | "lego" | "certbot";
+            provider: "certd" | "acme_sh" | "lego" | "certbot" | "knock";
             /**
              * @description 公网部署入口状态：`ready`、`auth_host_unconfigured` 或 `https_required`。
              * @enum {string}
@@ -10109,10 +10197,10 @@ export interface components {
             /** @description 适配器生成的部署钩子脚本，包含 URL 与 Token 占位符；仅 `deploy_hook` 类型返回。脚本使用 `jq` 安全编码 PEM，并用 `curl` 上传。 */
             script_template?: string | null;
             /**
-             * @description 接入配置类型：`webhook` 用于 Certd，`deploy_hook` 用于命令行 ACME 客户端。
+             * @description 接入配置类型：`webhook` 用于 Certd，`deploy_hook` 用于命令行 ACME 客户端，`knock` 用于实例间多证书同步。
              * @enum {string}
              */
-            setup_kind: "webhook" | "deploy_hook";
+            setup_kind: "webhook" | "deploy_hook" | "knock";
             /** @description Webhook 工具可用于判断响应成功的匹配字符串，仅 `webhook` 类型返回。 */
             success_marker?: string | null;
             updated_at: string;
@@ -11345,6 +11433,37 @@ export interface components {
             updatedAt: number;
         };
         IpLocationTestUrlBodyData: {
+            url: string;
+        };
+        KnockInput: {
+            /** @description 选择本实例证书库中的记录，允许选择多个来源。 */
+            certificate_ids: string[];
+            id?: string | null;
+            name: string;
+            /** @description 接收入口 Token。新增目标时必填，编辑时留空可保留现有凭据。 */
+            token?: string | null;
+            url: string;
+        };
+        KnockSubscription: {
+            /** Format: int32 */
+            attempts: number;
+            result: string;
+            /**
+             * Format: int64
+             * @description 下次重试时间，单位为 Unix 秒。零表示无需重试。
+             */
+            retry_at: number;
+            source_id: string;
+            /** @description 单张证书的稳定同步标识，接管或续期后保持不变。 */
+            stream: string;
+            updated_at: string;
+            version: string;
+        };
+        KnockTarget: {
+            id: string;
+            instance: string;
+            name: string;
+            subscriptions: components["schemas"]["KnockSubscription"][];
             url: string;
         };
         LanCertificateDeploymentData: {
@@ -29111,6 +29230,498 @@ export interface operations {
             };
             /** @description 请求的证书、CA 文件、共享文件或证书库记录不存在。 */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description SSL 配置、证书处理、本地 CA 或网关同步失败；写操作可能已经保存本地变更，具体以后续状态查询为准。 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description 未分类的 SSL 操作失败时返回标准错误信封；请结合 HTTP 状态、错误消息和 SSL 状态排查。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_api_admin_ssl_knock_targets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["KnockTarget"][];
+                        message?: string | null;
+                        /** @constant */
+                        success: true;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description 请求参数不符合 SSL 操作的前置条件，例如证书与私钥无效、主机名为空或本地 CA 主机列表为空。 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description 请求的证书、CA 文件、共享文件或证书库记录不存在。 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description 新证书的到期时间早于当前槽位中的证书，或 SSL 配置在部署期间发生并发变更；客户端应检查证书并重试。 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description SSL 配置、证书处理、本地 CA 或网关同步失败；写操作可能已经保存本地变更，具体以后续状态查询为准。 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description 未分类的 SSL 操作失败时返回标准错误信封；请结合 HTTP 状态、错误消息和 SSL 状态排查。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    post_api_admin_ssl_knock_targets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnockInput"];
+            };
+        };
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["KnockTarget"];
+                        message?: string | null;
+                        /** @constant */
+                        success: true;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description 请求参数不符合 SSL 操作的前置条件，例如证书与私钥无效、主机名为空或本地 CA 主机列表为空。 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description 请求的证书、CA 文件、共享文件或证书库记录不存在。 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description 新证书的到期时间早于当前槽位中的证书，或 SSL 配置在部署期间发生并发变更；客户端应检查证书并重试。 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description SSL 配置、证书处理、本地 CA 或网关同步失败；写操作可能已经保存本地变更，具体以后续状态查询为准。 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description 未分类的 SSL 操作失败时返回标准错误信封；请结合 HTTP 状态、错误消息和 SSL 状态排查。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    test_api_admin_ssl_knock_targets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnockInput"];
+            };
+        };
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiSuccessEnvelope"];
+                };
+            };
+            /** @description 请求参数不符合 SSL 操作的前置条件，例如证书与私钥无效、主机名为空或本地 CA 主机列表为空。 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description 请求的证书、CA 文件、共享文件或证书库记录不存在。 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description 新证书的到期时间早于当前槽位中的证书，或 SSL 配置在部署期间发生并发变更；客户端应检查证书并重试。 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description SSL 配置、证书处理、本地 CA 或网关同步失败；写操作可能已经保存本地变更，具体以后续状态查询为准。 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description 未分类的 SSL 操作失败时返回标准错误信封；请结合 HTTP 状态、错误消息和 SSL 状态排查。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_api_admin_ssl_knock_target: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiSuccessEnvelope"];
+                };
+            };
+            /** @description 请求参数不符合 SSL 操作的前置条件，例如证书与私钥无效、主机名为空或本地 CA 主机列表为空。 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description 请求的证书、CA 文件、共享文件或证书库记录不存在。 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description 新证书的到期时间早于当前槽位中的证书，或 SSL 配置在部署期间发生并发变更；客户端应检查证书并重试。 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description SSL 配置、证书处理、本地 CA 或网关同步失败；写操作可能已经保存本地变更，具体以后续状态查询为准。 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description 未分类的 SSL 操作失败时返回标准错误信封；请结合 HTTP 状态、错误消息和 SSL 状态排查。 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+        };
+    };
+    push_api_admin_ssl_knock_target: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                stream: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 操作成功。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiSuccessEnvelope"];
+                };
+            };
+            /** @description 请求参数不符合 SSL 操作的前置条件，例如证书与私钥无效、主机名为空或本地 CA 主机列表为空。 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description 请求的证书、CA 文件、共享文件或证书库记录不存在。 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "code": null,
+                     *       "message": "请求未完成；请根据接口说明检查输入和当前 SSL 状态。",
+                     *       "success": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorEnvelope"];
+                };
+            };
+            /** @description 新证书的到期时间早于当前槽位中的证书，或 SSL 配置在部署期间发生并发变更；客户端应检查证书并重试。 */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

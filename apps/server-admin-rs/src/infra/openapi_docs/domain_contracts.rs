@@ -1094,6 +1094,9 @@ struct BackupImportResultData {
     SslSharedFileContentData,
     SslCaStatusData,
     SslCertificateSaveData,
+    crate::ssl::knock::KnockTarget,
+    crate::ssl::knock::KnockInput,
+    crate::ssl::knock::KnockSubscription,
     ExternalCertificateBindingCreateBodyData,
     ExternalCertificateBindingUpdateBodyData,
     LanCertificateDeploymentUpdateBodyData,
@@ -2384,7 +2387,7 @@ pub(super) fn components() -> Map<String, Value> {
         "writeOnly",
         json!(true),
     );
-    let external_certificate_providers = &["certd", "acme_sh", "lego", "certbot"];
+    let external_certificate_providers = &["certd", "acme_sh", "lego", "certbot", "knock"];
     set_property_enum(
         &mut schemas,
         "ExternalCertificateBindingCreateBodyData",
@@ -2401,7 +2404,7 @@ pub(super) fn components() -> Map<String, Value> {
         &mut schemas,
         "ExternalCertificateBindingData",
         "setup_kind",
-        &["webhook", "deploy_hook"],
+        &["webhook", "deploy_hook", "knock"],
     );
     set_property_enum(
         &mut schemas,

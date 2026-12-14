@@ -245,6 +245,46 @@ const OPERATIONS: &[OperationDocumentation] = &[
         errors: &[GATEWAY_SYNC_ERROR],
     },
     OperationDocumentation {
+        method: "delete",
+        path: "/api/admin/ssl/knock-targets/{id}",
+        summary: "移除证书推送目标",
+        description: "删除推送目标和本机凭据，保留下游已收到的证书。",
+        success_description: "操作成功。",
+        errors: &[BAD_REQUEST, NOT_FOUND, CONFLICT, INTERNAL_ERROR],
+    },
+    OperationDocumentation {
+        method: "post",
+        path: "/api/admin/ssl/knock-targets/{id}/push/{stream}",
+        summary: "立即推送一张证书",
+        description: "将指定同步关系加入后台队列。请在目标列表查看结果。",
+        success_description: "操作成功。",
+        errors: &[BAD_REQUEST, NOT_FOUND, CONFLICT, INTERNAL_ERROR],
+    },
+    OperationDocumentation {
+        method: "post",
+        path: "/api/admin/ssl/knock-targets/test",
+        summary: "测试证书推送连接",
+        description: "检查 HTTPS、入口 Token 和协议版本，测试不发送证书或私钥。",
+        success_description: "操作成功。",
+        errors: &[BAD_REQUEST, NOT_FOUND, CONFLICT, INTERNAL_ERROR],
+    },
+    OperationDocumentation {
+        method: "post",
+        path: "/api/admin/ssl/knock-targets",
+        summary: "保存证书推送目标",
+        description: "验证接收入口并保存选中的证书。已选证书发生变化时自动推送。移除选择只停止推送。",
+        success_description: "操作成功。",
+        errors: &[BAD_REQUEST, NOT_FOUND, CONFLICT, INTERNAL_ERROR],
+    },
+    OperationDocumentation {
+        method: "get",
+        path: "/api/admin/ssl/knock-targets",
+        summary: "查看证书推送目标",
+        description: "返回每个目标的证书同步状态、上次结果和重试时间，隐藏 Token。",
+        success_description: "操作成功。",
+        errors: &[BAD_REQUEST, NOT_FOUND, CONFLICT, INTERNAL_ERROR],
+    },
+    OperationDocumentation {
         method: "get",
         path: "/api/admin/ssl/external-bindings",
         summary: "列出外部证书部署绑定",
@@ -256,7 +296,7 @@ const OPERATIONS: &[OperationDocumentation] = &[
         method: "post",
         path: "/api/admin/ssl/external-bindings",
         summary: "创建外部证书部署绑定",
-        description: "创建一个稳定证书槽位和仅限该绑定使用的 Bearer Token。支持 `certd`、`acme_sh`、`lego` 和 `certbot`；适配器返回对应 Webhook 或部署钩子模板。Token 只在本次响应中显示，服务端仅持久化其哈希。首次成功部署在系统没有激活证书时自动激活，否则只加入证书库。",
+        description: "创建接收入口和专用 Bearer Token。Knock 入口可接收多张证书，activate_first 控制没有默认项时是否启用首张证书。其他来源仍使用单一槽位。接收端只保存 Token 哈希。",
         success_description: "已创建绑定，并一次性返回部署 Token 与所选客户端的接入模板。",
         errors: &[BAD_REQUEST, INTERNAL_ERROR],
     },
@@ -304,7 +344,7 @@ const OPERATIONS: &[OperationDocumentation] = &[
         method: "put",
         path: "/__certificates__/{binding_id}",
         summary: "通过网关保留路径部署外部证书",
-        description: "该保留路径可由 HTTPS 鉴权域或管理员显式允许的 RFC1918 IPv4 命中。局域网 IP 入口要求 HTTPS 和私网真实对端，并复用默认证书；调用工具需要按管理员选择使用 `-k` 处理名称不匹配。它与本机兼容接口使用相同的绑定专用 Bearer Token、1 MiB 限制、证书校验、同 SAN 接管、幂等与回滚逻辑；不接受管理会话，不暴露管理 API。绑定 Token 属于不限制 SAN 的证书管理员凭据。",
+        description: "该保留路径可由 HTTPS 鉴权域或管理员显式允许的 RFC1918 IPv4 命中。局域网 IP 入口要求 HTTPS 和私网真实对端，并复用默认证书；Knock 发送端要求证书受信任且匹配接收地址。它与本机兼容接口使用相同的绑定专用 Bearer Token、1 MiB 限制、证书校验、同 SAN 接管、幂等与回滚逻辑；不接受管理会话，不暴露管理 API。绑定 Token 属于不限制 SAN 的证书管理员凭据。Knock 入口使用独立报文，knock 为 probe 时仅返回协议和实例标识，deploy 时需同时提供目标实例标识 destination、stream、经过的实例列表 path 和包含 cert、key 的 material 对象。",
         success_description: "证书已保存并在需要时同步到网关；响应包含本次同 SAN 接管及被停用自动化的摘要。",
         errors: &[
             BAD_REQUEST,
@@ -791,6 +831,36 @@ const PROPERTY_DESCRIPTIONS: &[(&str, &str, &str)] = &[
         "已保存或更新的证书库条目标识符。",
     ),
     (
+        "KnockInput",
+        "token",
+        "接收入口 Token。新增目标时必填，编辑时留空可保留现有凭据。",
+    ),
+    (
+        "KnockInput",
+        "certificate_ids",
+        "选择本实例证书库中的记录，允许选择多个来源。",
+    ),
+    (
+        "KnockSubscription",
+        "stream",
+        "单张证书的稳定同步标识，接管或续期后保持不变。",
+    ),
+    (
+        "KnockSubscription",
+        "retry_at",
+        "下次重试时间，单位为 Unix 秒。零表示无需重试。",
+    ),
+    (
+        "ExternalCertificateBindingCreateBodyData",
+        "activate_first",
+        "仅适用于 Knock。没有默认证书时是否启用首张证书，默认关闭。",
+    ),
+    (
+        "ExternalCertificateBindingData",
+        "activate_first",
+        "没有默认证书时是否允许 Knock 入口启用首张证书。",
+    ),
+    (
         "ExternalCertificateBindingCreateBodyData",
         "name",
         "管理员可识别的绑定名称，最长 80 个字符。",
@@ -798,7 +868,7 @@ const PROPERTY_DESCRIPTIONS: &[(&str, &str, &str)] = &[
     (
         "ExternalCertificateBindingCreateBodyData",
         "provider",
-        "外部部署适配器：`certd`、`acme_sh`、`lego` 或 `certbot`；省略时默认使用 `certd`。",
+        "外部部署适配器：`certd`、`acme_sh`、`lego`、`certbot` 或 `knock`，省略时默认使用 `certd`。",
     ),
     (
         "ExternalCertificateBindingUpdateBodyData",
@@ -828,7 +898,7 @@ const PROPERTY_DESCRIPTIONS: &[(&str, &str, &str)] = &[
     (
         "ExternalCertificateBindingData",
         "certificate_id",
-        "该绑定始终原位更新的稳定证书库条目标识符。",
+        "单证书入口的稳定记录 ID。Knock 入口使用此值作为前缀，每条同步关系有独立的证书 ID。",
     ),
     (
         "ExternalCertificateBindingData",
@@ -938,7 +1008,7 @@ const PROPERTY_DESCRIPTIONS: &[(&str, &str, &str)] = &[
     (
         "ExternalCertificateBindingData",
         "setup_kind",
-        "接入配置类型：`webhook` 用于 Certd，`deploy_hook` 用于命令行 ACME 客户端。",
+        "接入配置类型：`webhook` 用于 Certd，`deploy_hook` 用于命令行 ACME 客户端，`knock` 用于实例间多证书同步。",
     ),
     (
         "ExternalCertificateBindingData",

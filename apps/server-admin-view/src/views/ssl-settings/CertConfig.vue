@@ -168,6 +168,11 @@
     </ConfigCollapsibleCard>
 
     <ExternalCertificateDeploymentCard />
+    <KnockPushCard
+      :certificates="certificates"
+      :display-label="certificateDisplayLabel"
+      :format-date="formatDate"
+    />
 
     <CertificateLibraryCard
       :activate-button-label="activateButtonLabel"
@@ -224,6 +229,7 @@ import type { SSLStatus } from "../../types";
 import { toast } from "@admin-shared/utils/toast";
 import ActiveCertificateDetailsCard from "./ActiveCertificateDetailsCard.vue";
 import CertificateDeploymentCard from "./CertificateDeploymentCard.vue";
+import KnockPushCard from "./KnockPushCard.vue";
 import ExternalCertificateDeploymentCard from "./ExternalCertificateDeploymentCard.vue";
 import CertificateLibraryCard from "./CertificateLibraryCard.vue";
 import CertificateStatusCard from "./CertificateStatusCard.vue";

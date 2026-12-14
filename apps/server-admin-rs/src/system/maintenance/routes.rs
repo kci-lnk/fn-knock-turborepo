@@ -490,6 +490,8 @@ where
         );
     }
 
+    // Serialize target writes and worker snapshots with credential removal.
+    let _ssl = state.gateway.ssl_update_lock.lock().await;
     match state.storage.store.clear_all_keys().await {
         Ok(cleared_keys) => {
             state.terminal.shutdown_all().await;
@@ -520,6 +522,13 @@ where
             }
             if let Err(error) = backup_email::clear_credentials(&state) {
                 tracing::error!(%error, "failed to clear backup email credentials after clearing data");
+                return response::error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    maintenance_clear_text(&translator, "clearFailed"),
+                );
+            }
+            if let Err(error) = crate::ssl::knock::clear_credentials(&state) {
+                tracing::error!(%error, "failed to clear Knock certificate push credentials");
                 return response::error(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     maintenance_clear_text(&translator, "clearFailed"),

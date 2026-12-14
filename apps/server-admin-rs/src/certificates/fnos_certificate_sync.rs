@@ -216,6 +216,7 @@ pub fn start_fnos_certificate_sync_tasks(state: AppState) {
 }
 
 pub fn notify_certificate_library_changed(state: &AppState) {
+    state.gateway.knock_push_notify.notify_one();
     state.fnos_certificate_sync_notify.notify_one();
 }
 

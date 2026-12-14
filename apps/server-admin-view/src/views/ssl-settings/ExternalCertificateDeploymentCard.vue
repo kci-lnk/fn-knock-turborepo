@@ -38,6 +38,7 @@ const activeTab = ref("bindings");
 const lanEditorOpen = ref(false);
 const editingBindingId = ref<string | null>(null);
 const {
+  activateFirst,
   bindingName,
   bindingNameDrafts,
   bindings,
@@ -216,6 +217,17 @@ onMounted(() => void loadBindings());
                   }}
                 </Button>
               </div>
+              <label
+                v-if="provider === 'knock'"
+                class="flex items-center gap-2 text-sm"
+              >
+                <input
+                  type="checkbox"
+                  v-model="activateFirst"
+                  class="size-4 accent-primary"
+                />
+                {{ t("admin.certConfig.knock.first") }}
+              </label>
             </section>
 
             <section
@@ -251,7 +263,13 @@ onMounted(() => void loadBindings());
                 <Label for="external-certificate-deploy-endpoint">
                   {{ t("admin.certConfig.externalEndpointLabel") }}
                 </Label>
-                <Select v-model="selectedDeployUrl">
+                <p
+                  v-if="!deployUrlOptions.length"
+                  class="text-sm text-destructive"
+                >
+                  {{ t("admin.certConfig.externalPublicUnavailableTitle") }}
+                </p>
+                <Select v-else v-model="selectedDeployUrl">
                   <SelectTrigger
                     id="external-certificate-deploy-endpoint"
                     class="bg-background"
@@ -350,6 +368,13 @@ onMounted(() => void loadBindings());
                       <Badge variant="outline">
                         {{ providerName(binding.provider) }}
                       </Badge>
+                      <Badge
+                        v-if="
+                          binding.provider === 'knock' && binding.activate_first
+                        "
+                        variant="outline"
+                        >{{ t("admin.certConfig.knock.first") }}</Badge
+                      >
                       <Badge
                         :variant="binding.enabled ? 'default' : 'secondary'"
                       >

@@ -1841,6 +1841,47 @@ pub(crate) fn build_openapi_document() -> Value {
         None,
         Some("ExternalCertificateBindingCreateBodyData"),
     );
+    let knock_targets = "/api/admin/ssl/knock-targets";
+    insert_typed_array_enveloped_operation(
+        &mut paths,
+        &typed_ssl,
+        knock_targets,
+        "get",
+        "KnockTarget",
+    );
+    insert_typed_enveloped_operation(
+        &mut paths,
+        &typed_ssl,
+        knock_targets,
+        "post",
+        "KnockTarget",
+        None,
+        Some("KnockInput"),
+    );
+    insert_typed_empty_enveloped_operation(
+        &mut paths,
+        &typed_ssl,
+        "/api/admin/ssl/knock-targets/test",
+        "post",
+        Some("KnockInput"),
+        None,
+    );
+    insert_typed_empty_enveloped_operation(
+        &mut paths,
+        &typed_ssl,
+        "/api/admin/ssl/knock-targets/{id}",
+        "delete",
+        None,
+        None,
+    );
+    insert_typed_empty_enveloped_operation(
+        &mut paths,
+        &typed_ssl,
+        "/api/admin/ssl/knock-targets/{id}/push/{stream}",
+        "post",
+        None,
+        None,
+    );
     let external_binding_id_parameter = json!([{
         "name": "id",
         "in": "path",
@@ -5147,7 +5188,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(ssl_operations, 30);
+        assert_eq!(ssl_operations, 35);
 
         assert!(
             document
@@ -5232,7 +5273,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(operations, 475);
+        assert_eq!(operations, 480);
         assert_eq!(documented_tags, operation_tags);
         assert!(documented_tags.iter().all(|tag| {
             tags.iter().any(|item| {
@@ -5978,7 +6019,7 @@ mod tests {
             .filter_map(Value::as_object)
             .flat_map(|path| path.values())
             .collect::<Vec<_>>();
-        assert_eq!(operations.len(), 475);
+        assert_eq!(operations.len(), 480);
         assert!(
             operations
                 .iter()

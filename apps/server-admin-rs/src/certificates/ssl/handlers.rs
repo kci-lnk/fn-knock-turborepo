@@ -363,7 +363,10 @@ pub(super) async fn save_certificate(
                 config_for_sync = Some(config);
                 deployment_mode
             };
-            if should_sync_ssl_deployment_after_save(activate, deployment_mode)
+            let replaces_active = config_for_sync
+                .as_ref()
+                .is_some_and(|config| config.pointer("/ssl/active_cert_id") == saved.get("id"));
+            if should_sync_ssl_deployment_after_save(activate || replaces_active, deployment_mode)
                 && let Err(error) =
                     sync_ssl_deployment_to_gateway(&state, config_for_sync.as_ref()).await
             {
@@ -449,7 +452,7 @@ pub(super) async fn set_deployment_mode(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        ssl = mirror_active_ssl_certificate(&ssl, Some(&active_id));
+        ssl = mirror_active_ssl_certificate(ssl, Some(&active_id));
     }
     config["ssl"] = ssl;
     if let Err(error) = state.storage.store.save_config(&config).await {

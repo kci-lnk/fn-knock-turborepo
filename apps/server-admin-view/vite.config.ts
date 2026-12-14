@@ -18,7 +18,6 @@ const isFrameworkChunk = createChunkMatcher([
   "node_modules/@vue/",
   "node_modules/vue-router/",
   "node_modules/pinia/",
-  "node_modules/@vueuse/",
 ]);
 
 const isInteractionChunk = createChunkMatcher([
@@ -163,7 +162,7 @@ export default defineConfig({
     terserOptions: { compress: { ecma: 2022, passes: 2 } },
     manifest: true,
     target: "chrome109",
-    cssMinify: "esbuild",
+    cssMinify: "lightningcss",
     cssTarget: "esnext",
     // fnOS WebViews can retain an immutable module response across an FPK
     // replacement. Namespacing every generated asset by the package version

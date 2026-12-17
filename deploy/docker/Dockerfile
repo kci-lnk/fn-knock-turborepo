@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM --platform=$BUILDPLATFORM alpine:3.23 AS runtime-binaries
+FROM --platform=$BUILDPLATFORM alpine:3.25 AS runtime-binaries
 
 ARG TARGETARCH
 ARG TARGETVARIANT
@@ -18,7 +18,7 @@ RUN --mount=type=bind,source=deploy/docker/rust-backends,target=/input/rust-back
   && cp "/input/server/go-reauth-proxy-linux-${gateway_arch}" /runtime/go-reauth-proxy \
   && chmod +x /runtime/server-admin-rs /runtime/go-reauth-proxy
 
-FROM --platform=$TARGETPLATFORM alpine:3.23 AS runtime
+FROM --platform=$TARGETPLATFORM alpine:3.25 AS runtime
 
 ENV TZ=Asia/Shanghai \
   FN_KNOCK_BACKEND_IMPL=rust \

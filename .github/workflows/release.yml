@@ -842,6 +842,8 @@ jobs:
           push: ${{ github.event_name == 'push' }}
           tags: ${{ env.FN_KNOCK_DOCKER_IMAGE_REPO }}:${{ needs.preflight.outputs.version }}-${{ matrix.arch }}
           outputs: ${{ github.event_name == 'workflow_dispatch' && format('type=oci,dest=/tmp/fn-knock-{0}.tar', matrix.arch) || '' }}
+          # Refresh Alpine security updates even when the base image digest is unchanged.
+          no-cache-filters: runtime
           cache-from: type=gha,scope=release-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=release-${{ matrix.arch }}
           provenance: mode=max

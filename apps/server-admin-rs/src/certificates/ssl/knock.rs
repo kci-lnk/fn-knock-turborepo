@@ -41,6 +41,8 @@ pub(crate) struct KnockTarget {
     name: String,
     url: String,
     instance: String,
+    #[serde(default)]
+    skip_tls_verify: bool,
     subscriptions: Vec<KnockSubscription>,
 }
 
@@ -83,6 +85,8 @@ pub(crate) struct KnockInput {
     id: Option<String>,
     name: String,
     url: String,
+    #[serde(default)]
+    skip_tls_verify: bool,
     #[schema(write_only)]
     token: Option<String>,
     certificate_ids: Vec<String>,
@@ -90,6 +94,9 @@ pub(crate) struct KnockInput {
 
 #[derive(PartialEq, Serialize, Deserialize)]
 struct Credential {
+    // Supplied by the target for each request, never read from the token file.
+    #[serde(skip)]
+    skip_tls_verify: bool,
     url: String,
     token: String,
 }
@@ -179,7 +186,7 @@ fn source<'a>(library: &'a [Value], id: &str) -> Option<&'a Value> {
     })
 }
 
-fn validated_url(raw: &str) -> Result<String, &'static str> {
+fn validated_url(raw: &str, skip_tls_verify: bool) -> Result<url::Url, &'static str> {
     let url = url::Url::parse(raw.trim()).map_err(|_| "invalidUrl")?;
     if url.scheme() != "https"
         || url.host().is_none()
@@ -194,7 +201,23 @@ fn validated_url(raw: &str) -> Result<String, &'static str> {
     {
         return Err("invalidUrl");
     }
-    Ok(url.to_string())
+    // Never grant this exception to a hostname, even if DNS currently
+    // resolves it to an internal address. Only literal RFC1918 IPv4 is allowed.
+    if skip_tls_verify {
+        // URL parsers expand short, octal and hex addresses. The destination
+        // must be exactly the IPv4 address the administrator entered.
+        let literal = raw.trim().split_once("://").and_then(|(_, rest)| {
+            rest.split([':', '/'])
+                .next()?
+                .parse::<std::net::Ipv4Addr>()
+                .ok()
+        });
+        if !matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_private() && literal == Some(ip))
+        {
+            return Err("lanOnly");
+        }
+    }
+    Ok(url)
 }
 
 fn secret(state: &AppState, target: &KnockTarget) -> Result<Credential, &'static str> {
@@ -203,21 +226,27 @@ fn secret(state: &AppState, target: &KnockTarget) -> Result<Credential, &'static
         .ok()
         .flatten()
         .ok_or("credentials")?;
-    let saved: Credential = serde_json::from_str(&value).map_err(|_| "credentials")?;
+    let mut saved: Credential = serde_json::from_str(&value).map_err(|_| "credentials")?;
     if saved.url != target.url {
         return Err("credentials");
     }
+    saved.skip_tls_verify = target.skip_tls_verify;
     Ok(saved)
 }
 
 // Never forward a bearer token or private key across redirects. Remote response
 // bodies and reqwest errors must not be copied into audit data or returned to UI.
 async fn request(auth: &Credential, packet: &Packet) -> Result<Value, &'static str> {
-    let url = validated_url(&auth.url)?;
+    let url = validated_url(&auth.url, auth.skip_tls_verify)?;
     let builder = reqwest::Client::builder();
     #[cfg(test)]
     let builder = if let Ok(root) = tests::ROOT.try_with(Clone::clone) {
         builder.tls_certs_merge([root]).no_proxy()
+    } else {
+        builder
+    };
+    let builder = if auth.skip_tls_verify {
+        builder.no_proxy().tls_danger_accept_invalid_certs(true)
     } else {
         builder
     };
@@ -228,13 +257,21 @@ async fn request(auth: &Credential, packet: &Packet) -> Result<Value, &'static s
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|_| "connection")?;
+    #[cfg(test)]
+    let url = tests::local_test_destination(url);
     let response = client
         .put(url)
         .bearer_auth(&auth.token)
         .json(packet)
         .send()
         .await
-        .map_err(|_| "connection")?;
+        .map_err(|_| {
+            if auth.skip_tls_verify {
+                "lanConnection"
+            } else {
+                "connection"
+            }
+        })?;
     if !response.status().is_success() {
         return Err(match response.status().as_u16() {
             401 | 403 => "credentials",

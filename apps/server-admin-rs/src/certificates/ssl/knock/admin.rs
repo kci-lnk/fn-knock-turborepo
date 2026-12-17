@@ -53,7 +53,7 @@ async fn check(
     input: &KnockInput,
     test: bool,
 ) -> Result<(Credential, String), &'static str> {
-    let url = validated_url(&input.url)?;
+    let url = validated_url(&input.url, input.skip_tls_verify)?.to_string();
     let existing = if let Some(id) = &input.id {
         let _ssl = state.gateway.ssl_update_lock.lock().await;
         let target = targets(state)
@@ -77,15 +77,18 @@ async fn check(
             return Err("credentials");
         }
         Credential {
+            skip_tls_verify: input.skip_tls_verify,
             url,
             token: token.into(),
         }
     } else {
         let target = existing.as_ref().ok_or("credentials")?;
         let _ssl = state.gateway.ssl_update_lock.lock().await;
-        // Removing a selection must be possible even when the destination is offline.
-        let auth = secret(state, target)?;
-        if !test {
+        let mut auth = secret(state, target)?;
+        auth.skip_tls_verify = input.skip_tls_verify;
+        // Recheck before relaxing verification. Tightening it or removing a
+        // subscription must work even when the receiver is offline.
+        if !test && (!input.skip_tls_verify || target.skip_tls_verify) {
             return Ok((auth, target.instance.clone()));
         }
         auth
@@ -168,10 +171,12 @@ async fn save(State(state): State<AppState>, Json(input): Json<KnockInput>) -> R
             name: String::new(),
             url: auth.url.clone(),
             instance: peer,
+            skip_tls_verify: input.skip_tls_verify,
             subscriptions: vec![],
         }
     };
-    target.name = input.name.trim().to_owned();
+    target.name = name.to_owned();
+    target.skip_tls_verify = input.skip_tls_verify;
     let mut next = vec![];
     for id in &input.certificate_ids {
         let Some(cert) = certs.iter().find(|c| c["id"] == *id) else {

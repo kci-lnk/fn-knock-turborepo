@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Plus, RefreshCw, Send } from "lucide-vue-next";
 import ConfigCollapsibleCard from "@admin-shared/components/ConfigCollapsibleCard.vue";
@@ -31,6 +31,32 @@ const ready = ref(false);
 const failed = ref(false);
 const draft = ref<KnockInput | null>(null);
 const token = ref("");
+const isLanIp = computed(() => {
+  try {
+    const raw = draft.value?.url.trim() ?? "";
+    const literal = /^https:\/\/([0-9.]+)(?::[0-9]+)?(?:\/|$)/i.exec(raw)?.[1];
+    if (!literal) return false;
+    const url = new URL(raw);
+    // Reject shorthand and octal addresses normalized to a different IP.
+    if (url.hostname !== literal) return false;
+    const octets = url.hostname.split(".").map(Number);
+    if (octets.length !== 4 || !octets.every(Number.isInteger)) return false;
+    const [a, b = -1] = octets;
+    return (
+      a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+    );
+  } catch {
+    return false;
+  }
+});
+// Never carry an exception over to a newly entered endpoint.
+watch(
+  () => draft.value?.url,
+  () => {
+    if (draft.value && !draft.value.id) delete draft.value.skip_tls_verify;
+  },
+  { flush: "sync" },
+);
 const canConnect = computed(
   () => !!draft.value?.url.trim() && (!!draft.value.id || !!token.value.trim()),
 );
@@ -94,6 +120,7 @@ function edit(target?: KnockTarget) {
     id: target?.id,
     name: target?.name ?? "",
     url: target?.url ?? "",
+    skip_tls_verify: target?.skip_tls_verify,
     certificate_ids:
       target?.subscriptions
         .map((s) => s.source_id)
@@ -228,6 +255,30 @@ function label(id: string) {
               :disabled="isPending"
             />
           </div>
+          <div v-if="isLanIp" class="grid gap-1.5 rounded-md border p-3">
+            <label class="flex items-center gap-2 text-sm font-medium">
+              <input
+                id="knock-skip-tls"
+                v-model="draft.skip_tls_verify"
+                type="checkbox"
+                class="size-4 shrink-0 accent-primary"
+                :disabled="isPending"
+                aria-describedby="knock-skip-tls-note"
+              />
+              {{ text("skipTls") }}
+            </label>
+            <p
+              id="knock-skip-tls-note"
+              class="pl-6 text-xs leading-5"
+              :class="
+                draft.skip_tls_verify
+                  ? 'text-amber-700 dark:text-amber-400'
+                  : 'text-muted-foreground'
+              "
+            >
+              {{ text("skipTlsNote") }}
+            </p>
+          </div>
           <fieldset class="grid gap-2" :disabled="isPending">
             <legend class="mb-2 text-sm font-medium">
               {{ text("choose") }}
@@ -304,6 +355,12 @@ function label(id: string) {
               <h4 class="break-words text-sm font-semibold">{{ item.name }}</h4>
               <p class="break-all text-xs text-muted-foreground">
                 {{ item.url }}
+              </p>
+              <p
+                v-if="item.skip_tls_verify"
+                class="mt-1 text-xs text-amber-700 dark:text-amber-400"
+              >
+                {{ text("tlsSkipped") }}
               </p>
             </div>
             <div class="flex items-center gap-1">

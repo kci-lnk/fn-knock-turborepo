@@ -3770,6 +3770,12 @@ export const koKRAdmin = {
       retry: "다음 재시도",
       failed: "새로 고침 후 다시 시도하세요.",
       credentials: "수신 토큰을 확인하세요.",
+      skipTls: "수신 측 HTTPS 인증서 검증 건너뛰기",
+      skipTlsNote:
+        "신뢰할 수 있는 LAN에서만 사용하세요. 수신 측의 신원을 확인할 수 없어 토큰과 개인 키가 유출될 수 있습니다.",
+      tlsSkipped: "HTTPS 인증서 검증을 건너뜁니다",
+      lanOnly: "사설 IPv4 주소에만 인증서 검증을 건너뛸 수 있습니다.",
+      lanConnection: "LAN 연결에 실패했습니다. 수신 측 IP 주소, HTTPS 포트 및 네트워크 연결을 확인하세요.",
       invalidUrl: "수신 측 HTTPS 주소를 입력하세요.",
       invalidInput: "이름과 인증서를 지정하세요.",
       duplicate: "이미 등록된 엔드포인트입니다.",

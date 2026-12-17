@@ -237,7 +237,10 @@ async fn record(
     }
     sub.version = job.version;
     sub.retry_at = 0;
-    if matches!(result, Err("connection" | "remote" | "storage")) {
+    if matches!(
+        result,
+        Err("connection" | "lanConnection" | "remote" | "storage")
+    ) {
         let delay = (30_i64 << sub.attempts.min(7)).min(3600);
         sub.retry_at = time_utils::now_seconds() + delay;
         sub.attempts = sub.attempts.saturating_add(1);
@@ -276,6 +279,7 @@ mod tests {
             name: "test".into(),
             url: format!("https://example.org/__certificates__/{}", new_id()),
             instance: new_id(),
+            skip_tls_verify: false,
             subscriptions: vec![KnockSubscription::new("source".into())],
         };
         let stream = target.subscriptions[0].stream.clone();

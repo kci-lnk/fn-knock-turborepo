@@ -171,6 +171,9 @@ describe("SSL certificate API contract", () => {
   it("separates Knock target credentials from per-certificate results", () => {
     const { KnockTarget, KnockInput, KnockSubscription } = contract.components.schemas;
     assert.equal(KnockInput.properties?.token?.writeOnly, true);
+    assert.equal(KnockInput.properties?.skip_tls_verify?.type, "boolean");
+    assert.ok(!KnockInput.required?.includes("skip_tls_verify"));
+    assert.equal(KnockTarget.properties?.skip_tls_verify?.type, "boolean");
     assert.ok(KnockInput.required?.includes("certificate_ids"));
     assert.ok(KnockTarget.required?.includes("subscriptions"));
     assert.ok(KnockSubscription.required?.includes("stream"));

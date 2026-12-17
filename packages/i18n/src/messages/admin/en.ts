@@ -3798,6 +3798,13 @@ export const enAdmin = {
       retry: "Next retry",
       failed: "Operation failed. Refresh and try again.",
       credentials: "Check the receiver token.",
+      skipTls: "Skip HTTPS certificate verification for the receiver",
+      skipTlsNote:
+        "Use only on a trusted LAN. Without verification, an impostor could intercept the token and private keys.",
+      tlsSkipped: "HTTPS certificate verification skipped",
+      lanOnly: "Verification can only be skipped for private IPv4 addresses.",
+      lanConnection:
+        "LAN connection failed. Check the receiver’s IP address, HTTPS port and network connectivity.",
       invalidUrl: "Enter the HTTPS URL of the receiving endpoint.",
       invalidInput: "Enter a name and select certificates.",
       duplicate: "Endpoint already configured.",

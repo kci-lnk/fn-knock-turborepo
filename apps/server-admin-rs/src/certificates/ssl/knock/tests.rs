@@ -8,6 +8,20 @@ use tower::ServiceExt;
 
 tokio::task_local! { pub(super) static ROOT: reqwest::Certificate; }
 
+// Exercise the real client against a local TLS listener after validating the
+// LAN URL. No test traffic goes to an actual LAN device.
+tokio::task_local! { static LAN_PORT: u16; }
+pub(super) fn local_test_destination(mut url: url::Url) -> url::Url {
+    if url.host_str() == Some("10.10.20.63")
+        && LAN_PORT
+            .try_with(|port| Some(*port) == url.port())
+            .unwrap_or(false)
+    {
+        url.set_host(Some("127.0.0.1")).unwrap();
+    }
+    url
+}
+
 struct Listener(TcpListener, TlsAcceptor);
 impl axum::serve::Listener for Listener {
     type Io = TlsStream<TcpStream>;
@@ -97,20 +111,7 @@ async fn https_forwarding_preserves_independent_streams_and_stops_on_removal() {
     let (_a, a) = instance().await;
     let (_b, b) = instance().await;
     let (_c, c) = instance().await;
-    let leaf = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(
-        vec![leaf.cert.der().clone()],
-        rustls::pki_types::PrivatePkcs8KeyDer::from(leaf.signing_key.serialize_der()).into(),
-    )
-    .unwrap();
-    let tls = TlsAcceptor::from(Arc::new(config));
-    let root = reqwest::Certificate::from_pem(leaf.cert.pem().as_bytes()).unwrap();
+    let (tls, root) = test_tls("127.0.0.1");
     let first = cert("one", "a.example.com");
     let second = cert("two", "b.example.com");
     let old = cert("old", "a.example.com");
@@ -163,6 +164,7 @@ async fn https_forwarding_preserves_independent_streams_and_stops_on_removal() {
         ]);
         assert_eq!(forwarded[0]["knock_path"], path);
         let circular = Credential {
+            skip_tls_verify: false,
             url: url.clone(),
             token: token.clone(),
         };
@@ -287,14 +289,14 @@ async fn https_forwarding_preserves_independent_streams_and_stops_on_removal() {
 fn require_scoped_https_and_bounded_unique_path() {
     let id = new_id();
     let url = format!("https://example.org:9443/__certificates__/{id}");
-    assert!(validated_url(&url).is_ok());
+    assert!(validated_url(&url, false).is_ok());
     for bad in [
         url.replace("https:", "http:"),
         format!("{url}?secret=x"),
         url.replace("example.org", "a:b@example.org"),
         url.replace(&id, "other"),
     ] {
-        assert!(validated_url(&bad).is_err());
+        assert!(validated_url(&bad, false).is_err());
     }
     assert!(!accept_path(&[], &id));
     assert!(!accept_path(&[id.clone(), id.clone()], &new_id()));
@@ -340,4 +342,129 @@ async fn clearing_or_deleting_active_certificates_does_not_reimport_the_legacy_m
         assert_eq!(ssl["key"], "");
         assert_eq!(ssl["active_cert_id"], "");
     }
+}
+
+fn test_tls(host: &str) -> (TlsAcceptor, reqwest::Certificate) {
+    let leaf = rcgen::generate_simple_self_signed(vec![host.into()]).unwrap();
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![leaf.cert.der().clone()],
+        rustls::pki_types::PrivatePkcs8KeyDer::from(leaf.signing_key.serialize_der()).into(),
+    )
+    .unwrap();
+    let tls = TlsAcceptor::from(Arc::new(config));
+    let root = reqwest::Certificate::from_pem(leaf.cert.pem().as_bytes()).unwrap();
+    (tls, root)
+}
+
+#[test]
+fn skip_verification_is_limited_to_literal_lan_https() {
+    let url = |host: &str| format!("https://{host}:54321/__certificates__/{}", new_id());
+    for host in ["10.10.20.63", "172.16.0.1", "172.31.255.254", "192.168.0.1"] {
+        assert!(validated_url(&url(host), true).is_ok());
+    }
+    let default_port = url("10.0.0.1").replace(":54321", ":443");
+    assert!(validated_url(&default_port, true).is_ok());
+    assert!(validated_url(&default_port.replace(":443", ""), true).is_ok());
+    for host in [
+        "example.com",
+        "10.10.20.63.example.com",
+        "10.010.020.063",
+        "10.1",
+        "167772161",
+        "0x0a000001",
+        "10.0.0.1.",
+        "8.8.8.8",
+        "172.32.0.1",
+        "172.15.0.1",
+        "127.0.0.1",
+        "169.254.169.254",
+        "[::1]",
+        "[::ffff:10.1.1.1]",
+    ] {
+        assert_eq!(validated_url(&url(host), true).unwrap_err(), "lanOnly");
+    }
+    assert!(validated_url(&url("10.0.0.1").replace("https:", "http:"), true).is_err());
+    let legacy: KnockTarget = serde_json::from_value(json!({
+        "id":new_id(),"instance":new_id(),"name":"old","url":url("10.0.0.1"),"subscriptions":[]
+    }))
+    .unwrap();
+    assert!(!legacy.skip_tls_verify);
+}
+
+#[tokio::test]
+async fn lan_skip_verification_applies_to_probe_save_and_delivery_only_when_selected() {
+    let (_a, a) = instance().await;
+    let (_b, b) = instance().await;
+    let (tls, _) = test_tls("auth.example.test");
+    let (_, unrelated_root) = test_tls("unrelated.example.test");
+    let (url, token, listener) = receiver(&b, &tls).await;
+    let port = url::Url::parse(&url).unwrap().port().unwrap();
+    let url = url.replace("127.0.0.1", "10.10.20.63");
+    let entry = cert("one", "site.example.com");
+    a.storage
+        .store
+        .save_config(&json!({"ssl":{"certificates":[entry]}}))
+        .await
+        .unwrap();
+    LAN_PORT
+        .scope(
+            port,
+            ROOT.scope(unrelated_root, async {
+                let mut input =
+                    json!({"name":"lan","url":url,"token":token,"certificate_ids":["one"]});
+                let check = "knock-targets/test";
+                assert_eq!(
+                    api(&a, "POST", check, input.clone()).await["message"],
+                    "connection"
+                );
+                input["skip_tls_verify"] = json!(true);
+                let mut public = input.clone();
+                public["url"] = json!(url.replace("10.10.20.63", "auth.example.test"));
+                assert_eq!(api(&a, "POST", check, public).await["message"], "lanOnly");
+                let mut bad = input.clone();
+                bad["token"] = json!(format!("fnk_cert_{}", "0".repeat(64)));
+                assert_eq!(api(&a, "POST", check, bad).await["message"], "credentials");
+                assert_eq!(api(&a, "POST", check, input.clone()).await["success"], true);
+                assert!(library(&b).await.unwrap().is_empty());
+                let saved = api(&a, "POST", "knock-targets", input.clone()).await;
+                assert_eq!(saved["data"]["skip_tls_verify"], true);
+                assert!(!saved.to_string().contains(&token));
+                worker::dispatch(&a).await.unwrap();
+                assert_eq!(library(&b).await.unwrap()[0]["cert"], entry["cert"]);
+                input["id"] = saved["data"]["id"].clone();
+                input["token"] = Value::Null;
+                assert_eq!(api(&a, "POST", check, input.clone()).await["success"], true);
+                input["skip_tls_verify"] = json!(false);
+                assert_eq!(
+                    api(&a, "POST", check, input.clone()).await["message"],
+                    "connection"
+                );
+                assert_eq!(
+                    api(&a, "POST", "knock-targets", input.clone()).await["success"],
+                    true
+                );
+                worker::dispatch(&a).await.unwrap();
+                let strict = targets(&a).await.unwrap().remove(0);
+                assert!(!strict.skip_tls_verify);
+                assert_eq!(strict.subscriptions[0].result, "connection");
+                input["skip_tls_verify"] = json!(true);
+                assert_eq!(
+                    api(&a, "POST", "knock-targets", input).await["success"],
+                    true
+                );
+                worker::dispatch(&a).await.unwrap();
+                assert_eq!(
+                    targets(&a).await.unwrap()[0].subscriptions[0].result,
+                    "unchanged"
+                );
+            }),
+        )
+        .await;
+    listener.abort();
 }

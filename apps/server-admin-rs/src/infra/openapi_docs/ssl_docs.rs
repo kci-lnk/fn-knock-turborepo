@@ -344,7 +344,7 @@ const OPERATIONS: &[OperationDocumentation] = &[
         method: "put",
         path: "/__certificates__/{binding_id}",
         summary: "通过网关保留路径部署外部证书",
-        description: "该保留路径可由 HTTPS 鉴权域或管理员显式允许的 RFC1918 IPv4 命中。局域网 IP 入口要求 HTTPS 和私网真实对端，并复用默认证书；Knock 发送端要求证书受信任且匹配接收地址。它与本机兼容接口使用相同的绑定专用 Bearer Token、1 MiB 限制、证书校验、同 SAN 接管、幂等与回滚逻辑；不接受管理会话，不暴露管理 API。绑定 Token 属于不限制 SAN 的证书管理员凭据。Knock 入口使用独立报文，knock 为 probe 时仅返回协议和实例标识，deploy 时需同时提供目标实例标识 destination、stream、经过的实例列表 path 和包含 cert、key 的 material 对象。",
+        description: "该保留路径可由 HTTPS 鉴权域或管理员显式允许的 RFC1918 IPv4 命中。局域网 IP 入口要求 HTTPS 和私网真实对端，并复用默认证书；Knock 默认校验接收端证书，只有直连 RFC1918 IPv4 时可显式跳过校验。它与本机兼容接口使用相同的绑定专用 Bearer Token、1 MiB 限制、证书校验、同 SAN 接管、幂等与回滚逻辑；不接受管理会话，不暴露管理 API。绑定 Token 属于不限制 SAN 的证书管理员凭据。Knock 入口使用独立报文，knock 为 probe 时仅返回协议和实例标识，deploy 时需同时提供目标实例标识 destination、stream、经过的实例列表 path 和包含 cert、key 的 material 对象。",
         success_description: "证书已保存并在需要时同步到网关；响应包含本次同 SAN 接管及被停用自动化的摘要。",
         errors: &[
             BAD_REQUEST,
@@ -829,6 +829,16 @@ const PROPERTY_DESCRIPTIONS: &[(&str, &str, &str)] = &[
         "SslCertificateSaveData",
         "id",
         "已保存或更新的证书库条目标识符。",
+    ),
+    (
+        "KnockInput",
+        "skip_tls_verify",
+        "默认关闭。仅直连 RFC1918 私网 IPv4 时允许跳过接收端 HTTPS 证书校验。开启后无法验证对端身份，Token 和私钥可能被截获。",
+    ),
+    (
+        "KnockTarget",
+        "skip_tls_verify",
+        "此目标是否跳过接收端 HTTPS 证书校验。连接测试、手动推送和自动同步使用同一策略。",
     ),
     (
         "KnockInput",

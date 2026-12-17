@@ -5,26 +5,14 @@ impl Store {
         &self,
         session_id: &str,
     ) -> crate::storage::StorageResult<Option<String>> {
-        let (matched, authoritative_raw) = self
-            .typed
-            .typed_mobility
-            .load_and_repair_session_authority(session_id)
-            .await?;
-        self.observe_typed_mobility_shadow_comparison(matched);
-        Ok(authoritative_raw)
-    }
-
-    pub(super) fn observe_typed_mobility_shadow_comparison(&self, matched: bool) {
-        if matched {
-            if self.typed_mobility_shadow.mark_healthy() {
-                tracing::info!("typed mobility aggregate comparison recovered");
-            }
-            return;
-        }
-        self.typed_mobility_shadow.mark_mismatch();
-        tracing::warn!(
-            "typed mobility shadow differed from the compatibility aggregate and was repaired"
-        );
+        let key = crate::auth_session_keys::session_key(session_id);
+        self.manager.call_auth_read(move |conn| {
+            use tokio_rusqlite::rusqlite::OptionalExtension;
+            Ok(conn.prepare_cached(
+                "SELECT s.value FROM auth_sessions s JOIN kv_keys k USING(key)
+                 WHERE s.key=?1 AND k.kind='string' AND (k.expires_at_ms IS NULL OR k.expires_at_ms>?2)"
+            )?.query_row(tokio_rusqlite::rusqlite::params![key,crate::time_utils::now_ms()], |row| row.get(0)).optional()?)
+        }).await
     }
 
     pub(super) async fn verify_passkey_runtime_shadow_key(

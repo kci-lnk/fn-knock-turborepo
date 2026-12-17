@@ -1,6 +1,39 @@
 use super::*;
 
 impl Store {
+    /// Login-page metadata only. The admin path owns shadow repair and stale
+    /// member cleanup. Never scan bindings or invitations on a session probe.
+    pub(crate) async fn auth_provider_documents(
+        &self,
+        index: &'static str,
+        prefix: &'static str,
+    ) -> crate::storage::StorageResult<Vec<Value>> {
+        self.manager
+            .call_auth_read(move |db| {
+                let mut stmt = db.prepare_cached(
+                    "SELECT s.value FROM kv_zset z
+                 JOIN kv_keys i ON i.key=z.key AND i.kind='zset'
+                 JOIN kv_strings s ON s.key=?2 || z.member
+                 JOIN kv_keys k ON k.key=s.key AND k.kind='string'
+                 WHERE z.key=?1 AND (i.expires_at_ms IS NULL OR i.expires_at_ms>?3)
+                    AND (k.expires_at_ms IS NULL OR k.expires_at_ms>?3)
+                 ORDER BY z.score DESC, z.member DESC",
+                )?;
+                let rows = stmt.query_map(
+                    tokio_rusqlite::rusqlite::params![index, prefix, crate::time_utils::now_ms()],
+                    |row| row.get::<_, String>(0),
+                )?;
+                let mut documents = Vec::new();
+                for row in rows {
+                    if let Ok(document) = serde_json::from_str::<Value>(&row?) {
+                        documents.push(document);
+                    }
+                }
+                Ok(documents)
+            })
+            .await
+    }
+
     /// Standalone presentation metadata only; session/grant authority must use
     /// its dedicated shadow-validation APIs instead.
     pub(crate) async fn get_auth_presentation_values(
@@ -59,6 +92,7 @@ impl Store {
     /// async caller, so unmatched sessions need not survive later awaits.
     /// Callers must reload session authority before authorizing; this snapshot
     /// never replaces the compatibility session key.
+    #[cfg(test)]
     pub(crate) async fn map_auth_session_ip_candidates<T: Send + 'static>(
         &self,
         mobility_window_seconds: Option<i64>,
@@ -71,7 +105,7 @@ impl Store {
             let mut sessions = {
                 let mut statement = tx.prepare_cached(
                     "SELECT substr(strings.key, length('fn_knock:session:') + 1), strings.value
-                     FROM kv_strings AS strings JOIN kv_keys AS keys ON keys.key = strings.key
+                     FROM auth_sessions AS strings JOIN kv_keys AS keys ON keys.key = strings.key
                      WHERE strings.key GLOB 'fn_knock:session:*' AND keys.kind = 'string'
                        AND (keys.expires_at_ms IS NULL OR keys.expires_at_ms > ?1)
                      ORDER BY strings.key",
@@ -103,7 +137,7 @@ impl Store {
                      JOIN kv_zset AS scores ON scores.key = scores_key.key
                      JOIN kv_keys AS details_key
                        ON details_key.key = 'fn_knock:auth_mobility:active_ip_details:' || substr(sessions.key, length('fn_knock:session:') + 1)
-                     JOIN kv_hash AS details ON details.key = details_key.key AND details.field = scores.member
+                     JOIN auth_session_ips AS details ON details.key = details_key.key AND details.field = scores.member
                      WHERE sessions.key GLOB 'fn_knock:session:*' AND sessions.kind = 'string'
                        AND scores_key.kind = 'zset' AND details_key.kind = 'hash'
                        AND scores.score >= ?1
@@ -144,7 +178,7 @@ impl Store {
                 let mut statement = conn.prepare_cached(
                     "SELECT details.value FROM kv_zset AS scores
                  JOIN kv_keys AS scores_key ON scores_key.key = scores.key
-                 JOIN kv_hash AS details ON details.key = ?2 AND details.field = scores.member
+                 JOIN auth_session_ips AS details ON details.key = ?2 AND details.field = scores.member
                  JOIN kv_keys AS details_key ON details_key.key = details.key
                  WHERE scores.key = ?1 AND scores.score >= ?3
                    AND scores_key.kind = 'zset' AND details_key.kind = 'hash'
@@ -306,5 +340,153 @@ impl Store {
             )
             .await?
             .and_then(|raw| serde_json::from_str(&raw).ok()))
+    }
+}
+
+impl Store {
+    pub(crate) async fn auth_publication_pending(
+        &self,
+    ) -> crate::storage::StorageResult<Option<u64>> {
+        use tokio_rusqlite::rusqlite::OptionalExtension;
+        self.manager
+            .call_auth_read(|db| {
+                Ok(db
+                    .query_row(
+                        "SELECT desired FROM auth_publish_state WHERE id=1 AND desired>applied",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .optional()?)
+            })
+            .await
+    }
+
+    pub(crate) async fn pending_auth_barrier(&self) -> crate::storage::StorageResult<Option<u64>> {
+        use tokio_rusqlite::rusqlite::OptionalExtension;
+        self.manager.call_auth_read(|db|Ok(db.query_row(
+             "SELECT cache_revision FROM auth_publish_state WHERE cache_revision>cache_ack",[],|r|r.get(0)).optional()?)).await
+    }
+
+    pub(crate) async fn confirm_auth_publication(
+        &self,
+        revision: u64,
+        cache: Option<u64>,
+        throttle: bool,
+        firewall: bool,
+        trusted: bool,
+    ) -> crate::storage::StorageResult<()> {
+        self.manager
+            .call_named("auth.confirm_publication", move |db| {
+                db.execute(
+                    "UPDATE auth_publish_state SET
+             cache_ack=max(cache_ack,?2), throttle_ack=max(throttle_ack,?3),
+             firewall_ack=max(firewall_ack,?4),trusted_ack=max(trusted_ack,?5),
+             applied=CASE WHEN ?3 AND ?4 AND ?5 AND cache_revision<=max(cache_ack,?2)
+               THEN max(applied,?1) ELSE applied END
+             WHERE id=1 AND desired>=?1 AND cache_revision>=?2",
+                    tokio_rusqlite::rusqlite::params![
+                        revision,
+                        cache.unwrap_or(0),
+                        if throttle { revision } else { 0 },
+                        if firewall { revision } else { 0 },
+                        if trusted { revision } else { 0 }
+                    ],
+                )?;
+                Ok(())
+            })
+            .await
+    }
+
+    pub(crate) async fn indexed_auth_ip_candidates(
+        &self,
+        ip: String,
+        window: Option<i64>,
+        stream: bool,
+    ) -> crate::storage::StorageResult<Vec<String>> {
+        self.manager.call_auth_read(move |db|{
+            let now=crate::time_utils::now_ms();
+            let Ok(ip)=ip.parse::<std::net::IpAddr>() else{return Ok(Vec::new())};
+            let ip=ip.to_string();
+            let mut query=db.prepare_cached(
+                "WITH candidates(id) AS (
+                 SELECT session_id FROM auth_sessions WHERE ?1 AND ip=?2
+                 UNION
+                 SELECT d.session_id FROM auth_session_ips d
+                 JOIN kv_keys dk ON dk.key=d.key
+                 JOIN kv_zset z ON z.key='fn_knock:auth_mobility:active_ips:'||d.session_id AND z.member=d.field
+                 JOIN kv_keys zk ON zk.key=z.key
+                 WHERE d.ip=?2 AND z.score>?3 AND (dk.expires_at_ms IS NULL OR dk.expires_at_ms>?4)
+                   AND (zk.expires_at_ms IS NULL OR zk.expires_at_ms>?4))
+                 SELECT s.session_id FROM candidates c JOIN auth_sessions s ON s.session_id=c.id
+                 JOIN kv_keys k ON k.key=s.key
+                 WHERE (k.expires_at_ms IS NULL OR k.expires_at_ms>?4)
+                 ORDER BY CASE WHEN json_valid(s.value) THEN json_extract(s.value,'$.loginTime') END DESC,s.key")?;
+            let rows=query.query_map(tokio_rusqlite::rusqlite::params![stream||window.is_none(),ip,window.map(|v|now.div_euclid(1000)-v),now],|row|row.get::<_,String>(0))?;
+            Ok(rows.collect::<Result<Vec<_>,_>>()?)
+        }).await
+    }
+
+    /// The gateway must not outlive the SQLite TTL, the session itself,
+    /// or the activity window. A missing dependency disables reuse.
+    pub(crate) async fn browser_cache_deadline(
+        &self,
+        id: &str,
+        ip: &str,
+        window: Option<i64>,
+    ) -> crate::storage::StorageResult<i64> {
+        use tokio_rusqlite::rusqlite::{OptionalExtension, params};
+        let key = crate::auth_session_keys::session_key(id);
+        let detail = auth_mobility_active_ip_details_key(id);
+        let scores = auth_mobility_active_ip_zset_key(id);
+        let ip = ip.to_owned();
+        self.manager.call_auth_read(move|db|{
+            let row=db.query_row("SELECT s.value,k.expires_at_ms,
+                 min(coalesce(dk.expires_at_ms,9223372036854775807),coalesce(zk.expires_at_ms,9223372036854775807),
+                 (min(z.score,d.last_seen)+?5)*1000)
+                 FROM auth_sessions s JOIN kv_keys k ON k.key=s.key
+                 LEFT JOIN auth_session_ips d ON d.key=?2 AND d.field=?4
+                 LEFT JOIN kv_keys dk ON dk.key=d.key
+                 LEFT JOIN kv_zset z ON z.key=?3 AND z.member=d.field
+                 LEFT JOIN kv_keys zk ON zk.key=z.key WHERE s.key=?1",
+                 params![key,detail,scores,ip,window],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,Option<f64>>(2)?))).optional()?;
+            let Some((raw,ttl,activity))=row else{return Ok(-1)};
+            let Ok(session)=serde_json::from_str::<LoginSession>(&raw) else{return Ok(-1)};
+            if session.sliding_expiration.is_some() || !crate::auth_mobility::session_ip_matches(&session,&ip){return Ok(-1)}
+            let mut deadline=ttl.unwrap_or(i64::MAX);
+            if let Some(exp)=session.expires_at {deadline=deadline.min(crate::time_utils::parse_iso_ms(&exp).unwrap_or(-1));}
+            if window.is_some(){deadline=deadline.min(activity.unwrap_or(-1.0) as i64);}
+            Ok(if deadline>crate::time_utils::now_ms(){deadline}else{-1})
+        }).await
+    }
+
+    /// One read snapshot, including the original TTL and the sliding IP window.
+    pub(crate) async fn active_session_ip_snapshot(
+        &self,
+        window: i64,
+    ) -> crate::storage::StorageResult<Vec<(String, LoginSession, String)>> {
+        self.manager.call_auth_read(move |db| {
+            let now=crate::time_utils::now_ms();
+            let mut query=db.prepare_cached(
+                "SELECT s.session_id,s.value,coalesce(i.field,'') FROM auth_sessions s
+                 JOIN kv_keys k ON k.key=s.key
+                 LEFT JOIN (
+                   SELECT d.session_id,json_extract(d.value,'$.ip') AS field FROM auth_session_ips d
+                   JOIN kv_keys dk ON dk.key=d.key
+                   JOIN kv_zset z ON z.key='fn_knock:auth_mobility:active_ips:'||d.session_id AND z.member=d.field
+                   JOIN kv_keys zk ON zk.key=z.key
+                   WHERE z.score>?2 AND (dk.expires_at_ms IS NULL OR dk.expires_at_ms>?1)
+                   AND (zk.expires_at_ms IS NULL OR zk.expires_at_ms>?1)
+                   AND json_valid(d.value) AND d.ip<>''
+                 ) i ON i.session_id=s.session_id
+                 WHERE (k.expires_at_ms IS NULL OR k.expires_at_ms>?1)")?;
+            let mut out=Vec::new();
+            let mut rows=query.query(tokio_rusqlite::rusqlite::params![now,now.div_euclid(1000)-window])?;
+            while let Some(row)=rows.next()? {
+                if let Ok(session)=serde_json::from_str::<LoginSession>(&row.get::<_,String>(1)?){
+                    out.push((row.get(0)?,session,row.get(2)?));
+                }
+            }
+            Ok(out)
+        }).await
     }
 }

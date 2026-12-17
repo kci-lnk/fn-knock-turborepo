@@ -923,7 +923,7 @@ mod tests {
         );
         assert_eq!(
             diagnostics.pointer("/storage_migration/typed_mobility_shadow/phase"),
-            Some(&json!("dual_write_shadow"))
+            Some(&json!("indexed_primary"))
         );
         assert_eq!(
             diagnostics.pointer("/storage_migration/typed_mobility_shadow/healthy"),

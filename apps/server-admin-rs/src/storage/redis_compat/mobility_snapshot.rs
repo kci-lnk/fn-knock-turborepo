@@ -51,6 +51,11 @@ pub(super) fn auth_mobility_session_snapshot_tx(
         let rows = statement.query_map([session_index_key], |row| row.get::<_, String>(0))?;
         rows.collect::<Result<BTreeSet<_>, _>>()?
     };
+    // Include live owners even when a legacy reverse index was lost.
+    let mut owners = tx.prepare_cached("SELECT key FROM auth_bindings WHERE owner=?1")?;
+    for key in owners.query_map([session_id], |row| row.get::<_, String>(0))? {
+        binding_keys.insert(key?);
+    }
     binding_keys.insert(proxy_binding_key.to_string());
 
     let mut whitelist_ids = BTreeSet::new();
@@ -82,7 +87,7 @@ pub(super) fn auth_mobility_session_snapshot_tx(
     }
 
     let active_values = {
-        let mut statement = tx.prepare("SELECT value FROM kv_hash WHERE key = ?1")?;
+        let mut statement = tx.prepare("SELECT value FROM runtime_hash WHERE key = ?1")?;
         let rows = statement.query_map([active_details_key], |row| row.get::<_, String>(0))?;
         rows.collect::<Result<Vec<_>, _>>()?
     };
@@ -98,7 +103,7 @@ pub(super) fn auth_mobility_session_snapshot_tx(
     }
 
     let pending = {
-        let mut statement = tx.prepare("SELECT field, value FROM kv_hash WHERE key = ?1")?;
+        let mut statement = tx.prepare("SELECT field, value FROM runtime_hash WHERE key = ?1")?;
         let rows = statement.query_map([pending_key], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;

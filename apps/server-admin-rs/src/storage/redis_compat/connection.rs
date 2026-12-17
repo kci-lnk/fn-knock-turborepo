@@ -511,7 +511,7 @@ impl ConnectionManager {
         self.call_auth_read(move |conn| {
             conn.query_row(
                 "SELECT strings.value
-                 FROM kv_strings AS strings
+                 FROM runtime_strings AS strings
                  JOIN kv_keys AS keys ON keys.key = strings.key
                  WHERE strings.key = ?1
                    AND (keys.expires_at_ms IS NULL OR keys.expires_at_ms > ?2)",
@@ -548,7 +548,7 @@ impl ConnectionManager {
                     let values = {
                         let mut statement = tx.prepare_cached(
                             "SELECT strings.value
-                             FROM kv_strings AS strings
+                             FROM runtime_strings AS strings
                              JOIN kv_keys AS keys ON keys.key = strings.key
                              WHERE strings.key = ?1 AND keys.kind = 'string'
                                AND (keys.expires_at_ms IS NULL OR keys.expires_at_ms > ?2)",

@@ -865,6 +865,33 @@ impl GoBackendClient {
         status_value("set_reverse_proxy_throttle_exempt_ips", result)
     }
 
+    pub(crate) async fn invalidate_auth_cache(&self, revision: u64) -> anyhow::Result<()> {
+        static PUBLISHER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let publisher = PUBLISHER.get_or_init(|| uuid::Uuid::new_v4().to_string());
+        let mut control = self.control.clone();
+        let gateway = control
+            .get_runtime_info(self.request(()))
+            .await?
+            .into_inner()
+            .instance_id;
+        anyhow::ensure!(!gateway.is_empty(), "missing gateway instance");
+        let ack = control
+            .invalidate_auth_cache(self.request(crate::grpc_proto::AuthCacheBarrier {
+                gateway_instance: gateway.clone(),
+                publisher_instance: publisher.clone(),
+                revision,
+            }))
+            .await?
+            .into_inner();
+        anyhow::ensure!(
+            ack.gateway_instance == gateway
+                && ack.publisher_instance == *publisher
+                && ack.revision >= revision,
+            "stale gateway cache invalidation acknowledgement"
+        );
+        Ok(())
+    }
+
     pub async fn set_gateway_trusted_client_ips(&self, runtime: &Value) -> anyhow::Result<Value> {
         let mut client = self.control.clone();
         let result = match client

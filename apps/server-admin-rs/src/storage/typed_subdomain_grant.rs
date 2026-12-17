@@ -178,7 +178,7 @@ impl TypedSubdomainGrantRepository {
     }
 
     pub(crate) async fn verify_and_repair_key(&self, key: &str) -> StorageResult<bool> {
-        self.verify_and_read_key(key)
+        self.compare_and_repair(key, false)
             .await
             .map(|(matched, _)| matched)
     }
@@ -190,13 +190,21 @@ impl TypedSubdomainGrantRepository {
         &self,
         key: &str,
     ) -> StorageResult<(bool, Option<String>)> {
+        self.compare_and_repair(key, true).await
+    }
+
+    async fn compare_and_repair(
+        &self,
+        key: &str,
+        single_grant: bool,
+    ) -> StorageResult<(bool, Option<String>)> {
         let key = key.to_owned();
         let compare_key = key.clone();
         let compared = self
             .manager
             .call_auth_read(move |conn| {
                 let tx = conn.transaction()?;
-                let compared = compare_key_tx(&tx, &compare_key)?;
+                let compared = compare_key_tx(&tx, &compare_key, single_grant)?;
                 tx.commit()?;
                 Ok(compared)
             })
@@ -208,7 +216,7 @@ impl TypedSubdomainGrantRepository {
             .manager
             .call(move |conn| {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                let current = compare_key_tx(&tx, &key)?;
+                let current = compare_key_tx(&tx, &key, false)?;
                 Self::reconcile_legacy_keys_tx(&tx, &current.repair_keys)?;
                 let authority = live_auth_string_tx(&tx, &key)?.map(|(raw, _, _)| raw);
                 tx.commit()?;
@@ -287,7 +295,77 @@ struct GrantShadowRead {
     authority: Option<String>,
 }
 
-fn compare_key_tx(tx: &Transaction<'_>, key: &str) -> StorageResult<GrantShadowRead> {
+// Authorization needs just this grant and its own membership. Administrative
+// verification and recovery of a mismatch still check the complete host.
+fn member_matches_tx(
+    tx: &Transaction<'_>,
+    index: &str,
+    host: &str,
+    key: &str,
+    digest: &str,
+) -> StorageResult<bool> {
+    let legacy = tx
+        .query_row(
+            "SELECT score FROM kv_zset WHERE key=?1 AND member=?2",
+            params![index, key],
+            |r| r.get::<_, f64>(0),
+        )
+        .optional()?;
+    let typed = tx
+        .query_row(
+            "SELECT expires_at_score FROM subdomain_rule_grant_active_entries
+         WHERE host_digest=?1 AND grant_digest=?2",
+            params![host, digest],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?;
+    Ok(match (legacy, typed) {
+        (None, None) => true,
+        (Some(score), Some(expiry)) => {
+            score.is_finite()
+                && score.fract() == 0.0
+                && score as i64 == expiry
+                && score == expiry as f64
+        }
+        _ => false,
+    })
+}
+
+/// Called in the same immediate transaction as the compare-and-set. Expiry
+/// uses the indexed host/score range and never rewrites unrelated live rows.
+pub(crate) fn sync_renewed_grant_tx(
+    tx: &Transaction<'_>,
+    key: &str,
+    index: &str,
+    now: i64,
+    expiry: i64,
+) -> StorageResult<()> {
+    let grant =
+        live_legacy_grant_tx(tx, key)?.ok_or_else(|| storage_error("invalid renewed grant"))?;
+    if active_key(&grant.host) != index {
+        return Err(storage_error("grant renewal host mismatch"));
+    }
+    let host = parse_active_key(index).ok_or_else(|| storage_error("invalid grant index"))?;
+    tx.execute(
+        "DELETE FROM subdomain_rule_grant_active_entries WHERE host_digest=?1 AND expires_at_score<=?2",
+        params![host, now],
+    )?;
+    upsert_grant_tx(tx, &grant)?;
+    upsert_active_tx(
+        tx,
+        &TypedSubdomainGrantActiveEntry {
+            host_digest: host.to_owned(),
+            grant_digest: grant.grant_digest,
+            expires_at_score: expiry,
+        },
+    )
+}
+
+fn compare_key_tx(
+    tx: &Transaction<'_>,
+    key: &str,
+    single_grant: bool,
+) -> StorageResult<GrantShadowRead> {
     let authority = live_auth_string_tx(tx, key)?;
     let mut repair_keys = vec![key.to_owned()];
     let matched = if let Some(grant_digest) = parse_grant_key(key) {
@@ -302,9 +380,14 @@ fn compare_key_tx(tx: &Transaction<'_>, key: &str) -> StorageResult<GrantShadowR
             let active_key = active_key(&grant.host);
             let host_digest = parse_active_key(&active_key)
                 .ok_or_else(|| storage_error("invalid subdomain grant active key"))?;
-            let (active, invalid) = legacy_active_entries_checked_tx(tx, &active_key)?;
-            let typed_active = typed_active_entries_tx(tx, host_digest)?;
-            matched &= !invalid && typed_active == active;
+            if single_grant {
+                matched &=
+                    member_matches_tx(tx, &active_key, host_digest, key, &grant.grant_digest)?;
+            } else {
+                let (active, invalid) = legacy_active_entries_checked_tx(tx, &active_key)?;
+                let typed_active = typed_active_entries_tx(tx, host_digest)?;
+                matched &= !invalid && typed_active == active;
+            }
             repair_keys.push(active_key);
         }
         matched

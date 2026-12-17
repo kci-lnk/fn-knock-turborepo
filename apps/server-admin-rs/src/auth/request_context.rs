@@ -136,6 +136,19 @@ pub(crate) fn scope<T>(
     CURRENT.scope(context, Box::pin(future))
 }
 
+pub(crate) async fn fresh_scope<T>(state: &AppState, future: impl Future<Output = T>) -> T {
+    CURRENT
+        .scope(
+            Arc::new(RequestContext {
+                config: state.storage.store.config_snapshot(),
+                accounts: OnceCell::new(),
+                totps: OnceCell::new(),
+            }),
+            Box::pin(future),
+        )
+        .await
+}
+
 pub(crate) fn config(state: &AppState) -> Arc<Value> {
     CURRENT
         .try_with(|context| context.config.clone())

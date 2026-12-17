@@ -11,7 +11,6 @@ pub(crate) mod typed_fnos_share;
 pub(crate) mod typed_hmac_nonce;
 pub(crate) mod typed_identity_runtime;
 pub(crate) mod typed_login_backoff;
-pub(crate) mod typed_mobility;
 pub(crate) mod typed_notification_runtime;
 pub(crate) mod typed_notifications;
 pub(crate) mod typed_passkey_runtime;

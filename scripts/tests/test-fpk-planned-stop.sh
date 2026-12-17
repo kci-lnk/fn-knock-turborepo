@@ -78,6 +78,19 @@ PY
 # A capable management process with no gateway descriptor must fail, not silently downgrade.
 printf '11 111 manager-one boot-one\n' > "${PKG_VAR_DIR}/runtime/planned-stop/manager"
 rm "${PKG_VAR_DIR}/runtime/planned-stop/instance"
+# The first health poll can publish the descriptor shortly after startup.
+OP_NUMBER=3
+(
+    sleep 0.3
+    printf '1 11 manager-one 111 22 gateway-one 222 boot-one\n' > "${PKG_VAR_DIR}/runtime/planned-stop/instance"
+) &
+publisher=$!
+start_ack_worker
+prepare_planned_stop || fail 'stop raced the initial gateway publication'
+wait "${publisher}" "${ACK_PID}"
+[ "${PLANNED_STOP_OPERATION}" = operation-3 ] || fail 'missing operation after startup'
+cancel_planned_stop
+rm "${PKG_VAR_DIR}/runtime/planned-stop/instance"
 if prepare_planned_stop; then fail 'capable but unready process downgraded to legacy'; fi
 rm "${PKG_VAR_DIR}/runtime/planned-stop/manager"
 prepare_planned_stop || fail 'old-version upgrade compatibility broken'

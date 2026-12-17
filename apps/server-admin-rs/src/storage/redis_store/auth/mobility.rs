@@ -22,14 +22,11 @@ impl Store {
         &self,
         session_id: &str,
     ) -> crate::storage::StorageResult<Option<LoginSession>> {
-        // The compatibility key remains the sole authorization authority. Its
-        // value and the typed comparison are read from one isolated read
-        // transaction, avoiding two primary-executor jobs per authenticated
-        // request while preserving fail-closed shadow repair semantics.
         let raw = self.load_auth_session_authority(session_id).await?;
         Ok(raw.and_then(|value| serde_json::from_str(&value).ok()))
     }
 
+    #[cfg(test)]
     pub async fn delete_session(&self, session_id: &str) -> crate::storage::StorageResult<()> {
         let mut conn = self.conn();
         let key = crate::auth_session_keys::session_key(session_id);
@@ -51,50 +48,18 @@ impl Store {
     }
 
     pub async fn list_session_values(&self) -> crate::storage::StorageResult<Vec<(String, Value)>> {
-        let mut conn = self.conn();
-        let mut cursor = "0".to_string();
-        let mut keys: Vec<String> = Vec::new();
-        loop {
-            let (next_cursor, batch): (String, Vec<String>) = redis::cmd("SCAN")
-                .arg(&cursor)
-                .arg("MATCH")
-                .arg("fn_knock:session:*")
-                .arg("COUNT")
-                .arg(100)
-                .query_async(&mut conn)
-                .await?;
-            keys.extend(batch);
-            if next_cursor == "0" {
-                break;
+        self.manager.call_auth_read(move |conn|{
+            let mut query=conn.prepare_cached("SELECT s.session_id,s.value FROM auth_sessions s JOIN kv_keys k USING(key)
+                WHERE k.kind='string' AND (k.expires_at_ms IS NULL OR k.expires_at_ms>?1) ORDER BY s.session_id")?;
+            let rows=query.query_map([time_utils::now_ms()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?;
+            let mut sessions=Vec::new();
+            for row in rows {
+                let (id,raw)=row?;
+                if let Ok(value)=serde_json::from_str::<Value>(&raw) {sessions.push((id,value));}
             }
-            cursor = next_cursor;
-        }
-        if keys.is_empty() {
-            return Ok(Vec::new());
-        }
-        let values: Vec<Option<String>> = redis::cmd("MGET")
-            .arg(keys.clone())
-            .query_async(&mut conn)
-            .await?;
-        let mut sessions = Vec::new();
-        for (key, raw) in keys.into_iter().zip(values) {
-            let Some(raw) = raw else {
-                continue;
-            };
-            if let Ok(data) = serde_json::from_str::<Value>(&raw) {
-                let id = key
-                    .strip_prefix("fn_knock:session:")
-                    .unwrap_or(&key)
-                    .to_string();
-                sessions.push((id, data));
-            }
-        }
-        sessions.sort_by(|(_a_id, a), (_b_id, b)| {
-            let at = a.get("loginTime").and_then(Value::as_str).unwrap_or("");
-            let bt = b.get("loginTime").and_then(Value::as_str).unwrap_or("");
-            bt.cmp(at)
-        });
-        Ok(sessions)
+            sessions.sort_by(|(_,a),(_,b)|b["loginTime"].as_str().cmp(&a["loginTime"].as_str()));
+            Ok(sessions)
+        }).await
     }
 
     pub async fn get_session_value(
@@ -138,9 +103,22 @@ impl Store {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn renew_login_session(
         &self,
         session_id: &str,
+    ) -> crate::storage::StorageResult<SessionRenewal> {
+        self.renew_login_session_until(
+            session_id,
+            tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+        )
+        .await
+    }
+
+    pub(crate) async fn renew_login_session_until(
+        &self,
+        session_id: &str,
+        deadline: tokio::time::Instant,
     ) -> crate::storage::StorageResult<SessionRenewal> {
         let mut conn = self.conn();
         let keys = [
@@ -157,7 +135,7 @@ impl Store {
             auth_mobility_active_ip_details_key(session_id),
         ];
         loop {
-            let Some(expected_raw) = conn.get::<_, Option<String>>(&keys[0]).await? else {
+            let Some(expected_raw) = self.load_auth_session_authority(session_id).await? else {
                 return Ok(SessionRenewal::Expired);
             };
             let session: LoginSession = serde_json::from_str(&expected_raw)?;
@@ -209,6 +187,13 @@ impl Store {
                 .arg(current_ms)
                 .arg(next_expiry_ms.unwrap_or(current_ms))
                 .arg(session_id)
+                .arg(
+                    time_utils::now_ms().saturating_add(
+                        deadline
+                            .saturating_duration_since(tokio::time::Instant::now())
+                            .as_millis() as i64,
+                    ),
+                )
                 .query_async(&mut conn)
                 .await?;
             match result {
@@ -557,6 +542,7 @@ return 1
         Ok(result == 1)
     }
 
+    #[cfg(test)]
     pub async fn get_auth_mobility_active_ip_detail(
         &self,
         session_id: &str,
@@ -885,12 +871,92 @@ return whitelist_ids
             .arg(session_id)
             .query_async(&mut conn)
             .await?;
-        let matched = self
-            .typed
-            .typed_mobility
-            .verify_and_repair_session(session_id)
-            .await?;
-        self.observe_typed_mobility_shadow_comparison(matched);
         Ok(whitelist_ids)
+    }
+}
+
+impl Store {
+    /// Touch only an existing, still-live IP. Both the sorted index and its
+    /// detail must refer to the same observation. Never recreate either row.
+    pub(crate) async fn touch_existing_session_ip(
+        &self,
+        id: &str,
+        ip: &str,
+        previous: i64,
+        observed: i64,
+        window: i64,
+        deadline: tokio::time::Instant,
+    ) -> crate::storage::StorageResult<bool> {
+        use tokio_rusqlite::rusqlite::{OptionalExtension, TransactionBehavior, params};
+        let key = crate::auth_session_keys::session_key(id);
+        let detail = auth_mobility_active_ip_details_key(id);
+        let scores = auth_mobility_active_ip_zset_key(id);
+        let ip = ip.to_owned();
+        self.manager
+            .call_named("auth.touch_existing_ip", move |db| {
+                let Some(remaining) = deadline.checked_duration_since(tokio::time::Instant::now())
+                else {
+                    return Ok(false);
+                };
+                // Never pin the shared writer for the normal 5s busy timeout on an optional touch.
+                let previous_busy: i64 =
+                    db.pragma_query_value(None, "busy_timeout", |r| r.get(0))?;
+                db.busy_timeout(remaining.min(std::time::Duration::from_millis(50)))?;
+                let result = (|| {
+                    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                    let now = time_utils::now_ms();
+                    if deadline <= tokio::time::Instant::now()
+                        || observed <= previous
+                        || previous <= now.div_euclid(1000) - window
+                    {
+                        return Ok(false);
+                    }
+                    let live: Option<String> = tx
+                        .query_row(
+                            "SELECT s.value FROM auth_sessions s JOIN kv_keys k ON k.key=s.key
+                 JOIN kv_keys d ON d.key=?2 JOIN kv_keys z ON z.key=?3
+                 WHERE s.key=?1 AND s.ip=?4 AND (k.expires_at_ms IS NULL OR k.expires_at_ms>?5)
+                   AND (d.expires_at_ms IS NULL OR d.expires_at_ms>?5)
+                   AND (z.expires_at_ms IS NULL OR z.expires_at_ms>?5)",
+                            params![
+                                key,
+                                detail,
+                                scores,
+                                ip.parse::<std::net::IpAddr>()
+                                    .map(|addr| addr.to_string())
+                                    .unwrap_or_default(),
+                                now
+                            ],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    let Some(session) =
+                        live.and_then(|v| serde_json::from_str::<LoginSession>(&v).ok())
+                    else {
+                        return Ok(false);
+                    };
+                    if crate::auth::login_session_has_expired(&session) {
+                        return Ok(false);
+                    }
+                    if tx.execute(
+                        "UPDATE auth_session_ips SET value=json_set(value,'$.lastSeenAt',?4)
+                WHERE key=?1 AND field=?2 AND last_seen=?3 AND json_extract(value,'$.ip')=?2",
+                        params![detail, ip, previous, observed],
+                    )? != 1
+                        || tx.execute(
+                            "UPDATE kv_zset SET score=?4 WHERE key=?1 AND member=?2 AND score=?3",
+                            params![scores, ip, previous, observed],
+                        )? != 1
+                        || deadline <= tokio::time::Instant::now()
+                    {
+                        return Ok(false);
+                    }
+                    tx.commit()?;
+                    Ok(true)
+                })();
+                db.busy_timeout(std::time::Duration::from_millis(previous_busy as u64))?;
+                result
+            })
+            .await
     }
 }

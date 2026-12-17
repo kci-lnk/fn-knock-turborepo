@@ -281,7 +281,7 @@ async fn typed_config_bootstraps_idempotently_without_advancing_the_legacy_schem
         })
         .await
         .expect("load schema versions");
-    assert_eq!(schema_versions, (Some(2), Some(1)));
+    assert_eq!(schema_versions, (Some(3), Some(1)));
     drop(store);
 
     let reopened = Store::connect(&path).await.expect("reopen store");

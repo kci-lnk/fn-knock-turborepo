@@ -38,7 +38,7 @@ where
     purge_expired_tx(tx, key)?;
     let current = tx
         .query_row(
-            "SELECT value FROM kv_hash WHERE key = ?1 AND field = ?2",
+            "SELECT value FROM runtime_hash WHERE key = ?1 AND field = ?2",
             params![key, field],
             |row| row.get::<_, String>(0),
         )
@@ -58,7 +58,7 @@ pub(crate) fn hash_entries_in_transaction(
         return Ok(Vec::new());
     }
     let mut statement =
-        tx.prepare("SELECT field, value FROM kv_hash WHERE key = ?1 ORDER BY field")?;
+        tx.prepare("SELECT field, value FROM runtime_hash WHERE key = ?1 ORDER BY field")?;
     let rows = statement.query_map([key], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })?;

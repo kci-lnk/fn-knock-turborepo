@@ -422,11 +422,19 @@ pub(super) async fn resolve_auth_access_with_normal_access_and_rule_match(
             state,
             client_ip,
             auth_mobility::AuthMobilityRestoreIdentity {
-                session_id: normal_access
-                    .sliding_session
-                    .as_ref()
-                    .map(|(session_id, _)| session_id.as_str())
-                    .or(identity.session_id.as_deref()),
+                session_id: if normal_access.grant_type.as_deref() == Some("browser_session")
+                    && !identity.has_app_mobility_signal()
+                {
+                    // Preflight already handled this browser, including any
+                    // bounded touch. Do not queue it again after a timeout.
+                    None
+                } else {
+                    normal_access
+                        .sliding_session
+                        .as_ref()
+                        .map(|(session_id, _)| session_id.as_str())
+                        .or(identity.session_id.as_deref())
+                },
                 fnos_token: identity.fnos_token.as_deref(),
                 trim_media_token: identity.trim_media_token.as_deref(),
                 app_binding: identity.app_binding,

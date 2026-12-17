@@ -834,6 +834,26 @@ prepare_planned_stop() {
     local protocol="" management_pid="" management_instance="" management_ticks=""
     local gateway_pid="" gateway_instance="" gateway_ticks="" boot_id="" extra=""
     PLANNED_STOP_OPERATION=""
+    # Readiness can precede the first health poll that publishes the gateway
+    # identity. Only wait for the current manager, then validate the entire
+    # descriptor and the operation-specific ACK below as usual.
+    if planned_stop_manager_capable; then
+        local attempt=0 expected_pid="" expected_instance="" descriptor=""
+        read -r expected_pid _ expected_instance _ < "${directory}/manager" || return 1
+        while [ "${attempt}" -lt 30 ]; do
+            if [ -r "${directory}/instance" ] &&
+                read -r descriptor < "${directory}/instance" &&
+                [[ "${descriptor}" == "1 ${expected_pid} ${expected_instance} "* ]]; then
+                break
+            fi
+            sleep 0.1
+            attempt=$((attempt + 1))
+        done
+        if [ "${attempt}" -ge 30 ]; then
+            log_msg "Planned stop timed out waiting for the current gateway descriptor."
+            return 1
+        fi
+    fi
     # Old binaries have no protocol descriptor. Preserve upgrade compatibility,
     # but do not pretend that their health monitor acknowledged the stop.
     if [ ! -r "${directory}/instance" ]; then

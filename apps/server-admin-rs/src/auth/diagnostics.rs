@@ -14,6 +14,7 @@ pub(crate) struct Diagnostics(Arc<Mutex<State>>);
 
 #[derive(Default)]
 struct State {
+    refresh_limit: Option<Instant>,
     next_id: u64,
     active: Vec<(u64, &'static str, Instant)>,
     elapsed: BTreeMap<&'static str, u64>,
@@ -159,4 +160,26 @@ mod tests {
             })
             .await;
     }
+}
+
+tokio::task_local! {pub(crate) static HANDLER_DEADLINE: Instant;}
+
+pub(crate) fn refresh_deadline() -> Instant {
+    let now = Instant::now();
+    let limit = now + std::time::Duration::from_millis(250);
+    let limit = CURRENT
+        .try_with(|d| {
+            let mut state = d.0.lock().unwrap_or_else(|e| e.into_inner());
+            *state.refresh_limit.get_or_insert(limit)
+        })
+        .unwrap_or(limit);
+    HANDLER_DEADLINE
+        .try_with(|deadline| {
+            limit.min(
+                deadline
+                    .checked_sub(std::time::Duration::from_millis(100))
+                    .unwrap_or(now),
+            )
+        })
+        .unwrap_or(limit)
 }

@@ -63,6 +63,8 @@ parentPort.on("message", async ({ type, startedAt, durationMs, phase }) => {
     loop.enable();
     const histogram = new Array(60001).fill(0);
     const statuses = {},
+      outcomes = {},
+      windows = {},
       anomalies = [];
     let requests = 0,
       failures = 0,
@@ -83,6 +85,7 @@ parentPort.on("message", async ({ type, startedAt, durationMs, phase }) => {
             warmReuse ? "grant_hit" : workerData.scenario,
             index,
             phase,
+            workerData.sessions,
           );
           const began = now();
           let error;
@@ -94,7 +97,16 @@ parentPort.on("message", async ({ type, startedAt, durationMs, phase }) => {
             error = caught.message;
             statuses.client_error = (statuses.client_error ?? 0) + 1;
           }
-          histogram[Math.min(60000, Math.ceil(now() - began))]++;
+          const ms = Math.min(60000, Math.ceil(now() - began));
+          histogram[ms]++;
+          const outcome = error ? "failure" : spec.expected;
+          outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+          if (phase === "recovery" || durationMs >= 600000) {
+            const offset = Math.floor((began - startedAt) / 10000) * 10;
+            const bucket = (windows[offset] ??= { failures: 0, histogram: {} });
+            if (error) bucket.failures++;
+            bucket.histogram[ms] = (bucket.histogram[ms] ?? 0) + 1;
+          }
           requests++;
           if (error) {
             failures++;
@@ -110,6 +122,8 @@ parentPort.on("message", async ({ type, startedAt, durationMs, phase }) => {
       requests,
       failures,
       statuses,
+      outcomes,
+      windows,
       anomalies,
       histogram,
       elapsed_ms: now() - startedAt,

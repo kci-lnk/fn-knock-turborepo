@@ -220,6 +220,7 @@ pub struct SecurityState {
     /// Serializes rebuilding and publishing the complete whitelist policy to
     /// the proxy snapshot and direct-mode firewall.
     pub whitelist_runtime_sync_lock: Mutex<()>,
+    pub(crate) session_writers: std::sync::Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
     /// Serializes CAPTCHA validation with its read-modify-write persistence so
     /// concurrent provider or nested difficulty patches cannot be lost.
     pub captcha_settings_update_lock: Mutex<()>,
@@ -239,6 +240,7 @@ impl Default for SecurityState {
         Self {
             ipsets: IpSetRegistry::default(),
             whitelist_runtime_sync_lock: Mutex::new(()),
+            session_writers: Default::default(),
             captcha_settings_update_lock: Mutex::new(()),
             scanner_settings_update_lock: Mutex::new(()),
             waf_rules_update_lock: Mutex::new(()),

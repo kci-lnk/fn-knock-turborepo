@@ -10,7 +10,7 @@ import "google/protobuf/empty.proto";
 // Generated clients and packaging tools consume this stable enum member.
 enum ControlApiVersion {
   CONTROL_API_VERSION_UNSPECIFIED = 0;
-  CONTROL_API_VERSION_CURRENT = 28;
+  CONTROL_API_VERSION_CURRENT = 29;
 }
 
 message RpcStatus {
@@ -1284,6 +1284,8 @@ message VerifyAuthResponse {
   int32 cache_max_age_seconds = 13;
   string auth_rule_group_id = 14;
   string auth_grant_state = 15;
+  // Absolute upper bound. Negative forbids reuse, zero is legacy behavior.
+  int64 cache_until_unix_ms = 16;
 }
 
 message PreflightAuthRequest {
@@ -1292,6 +1294,8 @@ message PreflightAuthRequest {
 }
 
 message PreflightAuthResponse {
+  // Absolute upper bound. Negative forbids reuse, zero is legacy behavior.
+  int64 cache_until_unix_ms = 5;
   bool deny = 1;
   string redirect_location = 2;
   string access_denied_reason = 3;
@@ -1373,7 +1377,15 @@ message FnosConnectIngressStatus {
   string last_error = 9;
 }
 
+// Acknowledgements are scoped to both processes, never to a reusable PID.
+message AuthCacheBarrier {
+  string gateway_instance = 1;
+  string publisher_instance = 2;
+  uint64 revision = 3;
+}
+
 service GatewayControlService {
+  rpc InvalidateAuthCache(AuthCacheBarrier) returns (AuthCacheBarrier);
   rpc GetServerInfo(google.protobuf.Empty) returns (ServerInfo);
   rpc GetRuntimeInfo(google.protobuf.Empty) returns (GatewayRuntimeInfo);
   rpc SetGatewayMemoryConfig(GatewayMemoryConfig) returns (GatewayMemoryConfig);

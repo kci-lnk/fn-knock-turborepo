@@ -297,8 +297,8 @@ return 1
         expires_at_score: i64,
         limit: i64,
     ) -> crate::storage::StorageResult<bool> {
-        self.verify_subdomain_grant_shadow_key(data_key).await?;
-        self.verify_subdomain_grant_shadow_key(index_key).await?;
+        // The live CAS and both shadow writes are one transaction. A prior
+        // host-wide check here would serialize all renewals on that host.
         let mut conn = self.conn();
         let stored: i64 = redis::cmd("EVAL")
             .arg(

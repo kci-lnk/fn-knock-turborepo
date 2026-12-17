@@ -1,22 +1,12 @@
-use std::{
-    collections::BTreeSet,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-};
-
 use serde_json::{Map, Value, json};
-use tokio::time::{self, MissedTickBehavior};
+use std::{collections::BTreeSet, sync::Arc};
+use tokio::time;
 
 use crate::{
     auth::session_expiration::{
         SessionExpirationSettings, SessionRenewal, SlidingSessionExpiration,
     },
-    auth_mobility_keys::{
-        session_mutation_lock_key as auth_mobility_session_mutation_lock_key,
-        subject_hash as auth_mobility_subject_hash,
-    },
+    auth_mobility_keys::subject_hash as auth_mobility_subject_hash,
     http_utils::normalize_session_client_ip,
     i18n::{DEFAULT_LOCALE, Translator},
     ip_location,
@@ -37,25 +27,33 @@ const AUTH_MOBILITY_MAINTENANCE_INTERVAL_SECONDS: u64 = 60;
 // session/binding/active-IP records for every segment while still refreshing at
 // least twice inside the minimum (60 second) mobility window.
 const AUTH_ACTIVITY_TOUCH_MIN_INTERVAL_SECONDS: i64 = 30;
-const AUTH_MOBILITY_SESSION_LOCK_TTL_SECONDS: usize = 120;
-const AUTH_MOBILITY_SESSION_LOCK_WAIT_SECONDS: u64 = 10;
 
-struct AuthMobilitySessionMutationLease {
-    state: AppState,
-    key: String,
-    lock_id: String,
-    valid: Arc<AtomicBool>,
-    heartbeat: Option<tokio::task::JoinHandle<()>>,
-    released: bool,
+// SQLite transactions remain the authority. The local guard only coordinates
+// multi-step work. A canceled waiter never leaves a database lease behind.
+pub(crate) struct AuthMobilitySessionMutationLease {
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+    shutdown: tokio_util::sync::CancellationToken,
+}
+impl AuthMobilitySessionMutationLease {
+    async fn ensure_valid(&self) -> anyhow::Result<bool> {
+        Ok(!self.shutdown.is_cancelled())
+    }
+    async fn release(self) -> anyhow::Result<bool> {
+        drop(self);
+        Ok(true)
+    }
 }
 
-async fn acquire_auth_mobility_session_mutation_lease(
+pub(crate) async fn acquire_auth_mobility_session_mutation_lease(
     state: &AppState,
     session_id: &str,
 ) -> anyhow::Result<Option<AuthMobilitySessionMutationLease>> {
-    let deadline = time::Instant::now()
-        + std::time::Duration::from_secs(AUTH_MOBILITY_SESSION_LOCK_WAIT_SECONDS);
-    acquire_auth_mobility_session_mutation_lease_until(state, session_id, deadline).await
+    acquire_auth_mobility_session_mutation_lease_until(
+        state,
+        session_id,
+        time::Instant::now() + state.settings.request_timeout,
+    )
+    .await
 }
 
 async fn acquire_auth_mobility_session_mutation_lease_until(
@@ -63,176 +61,30 @@ async fn acquire_auth_mobility_session_mutation_lease_until(
     session_id: &str,
     deadline: time::Instant,
 ) -> anyhow::Result<Option<AuthMobilitySessionMutationLease>> {
-    let key = auth_mobility_session_mutation_lock_key(session_id);
-    let lock_id = uuid::Uuid::new_v4().to_string();
-    // Own cleanup before submitting SET NX: SQLite can commit even if the
-    // caller is canceled before receiving its result.
-    let mut lease = AuthMobilitySessionMutationLease {
-        state: state.clone(),
-        key: key.clone(),
-        lock_id: lock_id.clone(),
-        valid: Arc::new(AtomicBool::new(false)),
-        heartbeat: None,
-        released: true,
-    };
     let _phase = crate::auth::diagnostics::enter("mobility_lock");
-    let mut retry_delay = std::time::Duration::from_millis(10);
-    loop {
-        if state.shutdown.is_cancelled() || time::Instant::now() >= deadline {
-            return Ok(None);
+    let gate = {
+        let mut gates = state
+            .security
+            .session_writers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if gates.len() >= 128 {
+            gates.retain(|_, gate| gate.strong_count() != 0);
         }
-        // Arm cleanup while the write outcome is unknown. A confirmed failed
-        // SET NX needs no cleanup and must not add another write on cancellation.
-        lease.released = false;
-        let payload = json!({
-            "lockId": lock_id,
-            "sessionId": session_id,
-            "createdAt": time_utils::now_iso(),
-        });
-        let acquisition = state.storage.store.set_json_value_nx_ex(
-            &key,
-            &payload,
-            AUTH_MOBILITY_SESSION_LOCK_TTL_SECONDS,
-        );
-        let acquired = tokio::select! {
-            biased;
-            _ = state.shutdown.cancelled() => return Ok(None),
-            result = time::timeout_at(deadline, acquisition) => match result {
-                Ok(result) => result?,
-                Err(_) => return Ok(None),
-            },
-        };
-        lease.released = !acquired;
-        // A ready SQLite result can win timeout's poll even after its deadline.
-        // Never return a late grant; the armed guard will remove it if necessary.
-        if state.shutdown.is_cancelled() || time::Instant::now() >= deadline {
-            return Ok(None);
-        }
-        if acquired {
-            let heartbeat_state = state.clone();
-            let heartbeat_key = key.clone();
-            let heartbeat_lock_id = lock_id.clone();
-            let valid = Arc::new(AtomicBool::new(true));
-            let heartbeat_valid = Arc::clone(&valid);
-            let heartbeat = tokio::spawn(async move {
-                let mut interval = time::interval(std::time::Duration::from_secs(
-                    (AUTH_MOBILITY_SESSION_LOCK_TTL_SECONDS as u64 / 3).max(1),
-                ));
-                interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
-                interval.tick().await;
-                loop {
-                    tokio::select! {
-                        _ = heartbeat_state.shutdown.cancelled() => {
-                            heartbeat_valid.store(false, Ordering::Release);
-                            break;
-                        }
-                        _ = interval.tick() => {}
-                    }
-                    let heartbeat_payload = json!({
-                        "lockId": heartbeat_lock_id,
-                        "refreshedAt": time_utils::now_iso(),
-                    });
-                    let refreshed = tokio::select! {
-                        _ = heartbeat_state.shutdown.cancelled() => {
-                            heartbeat_valid.store(false, Ordering::Release);
-                            break;
-                        }
-                        result = heartbeat_state.storage.store.set_json_lock_if_owned_ex(
-                            &heartbeat_key,
-                            &heartbeat_lock_id,
-                            &heartbeat_payload,
-                            AUTH_MOBILITY_SESSION_LOCK_TTL_SECONDS,
-                        ) => result,
-                    };
-                    if !matches!(refreshed, Ok(true)) {
-                        heartbeat_valid.store(false, Ordering::Release);
-                        break;
-                    }
-                }
-            });
-            lease.valid = valid;
-            lease.heartbeat = Some(heartbeat);
-            return Ok(Some(lease));
-        }
-        if time::Instant::now() >= deadline {
-            return Ok(None);
-        }
-        tokio::select! {
-            _ = state.shutdown.cancelled() => return Ok(None),
-            _ = time::sleep_until((time::Instant::now() + retry_delay).min(deadline)) => {}
-        }
-        // Contention must not turn every waiter into 100 SQLite writes/second.
-        retry_delay = (retry_delay * 2).min(std::time::Duration::from_millis(100));
-    }
-}
-
-impl AuthMobilitySessionMutationLease {
-    async fn ensure_valid(&self) -> anyhow::Result<bool> {
-        if !self.valid.load(Ordering::Acquire) {
-            return Ok(false);
-        }
-        let refreshed = self
-            .state
-            .storage
-            .store
-            .set_json_lock_if_owned_ex(
-                &self.key,
-                &self.lock_id,
-                &json!({
-                    "lockId": self.lock_id,
-                    "refreshedAt": time_utils::now_iso(),
-                }),
-                AUTH_MOBILITY_SESSION_LOCK_TTL_SECONDS,
-            )
-            .await?;
-        if !refreshed {
-            self.valid.store(false, Ordering::Release);
-        }
-        Ok(refreshed)
-    }
-
-    async fn release(mut self) -> anyhow::Result<bool> {
-        if let Some(heartbeat) = self.heartbeat.take() {
-            heartbeat.abort();
-        }
-        let result = self
-            .state
-            .storage
-            .store
-            .delete_lock_if_owned(&self.key, &self.lock_id)
-            .await
-            .map_err(Into::into);
-        self.released = result.is_ok();
-        result
-    }
-}
-
-impl Drop for AuthMobilitySessionMutationLease {
-    fn drop(&mut self) {
-        if let Some(heartbeat) = self.heartbeat.take() {
-            heartbeat.abort();
-        }
-        if self.released {
-            return;
-        }
-        let state = self.state.clone();
-        let key = self.key.clone();
-        let lock_id = self.lock_id.clone();
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            // Auth bridge deadlines cancel in-flight handlers. Do not leave a
-            // canceled owner blocking every request for the full lease TTL;
-            // ownership-checked deletion cannot remove a successor's lock.
-            drop(runtime.spawn(async move {
-                if let Err(error) = state
-                    .storage
-                    .store
-                    .delete_lock_if_owned(&key, &lock_id)
-                    .await
-                {
-                    tracing::debug!(%error, "failed to release dropped auth mobility session lock");
-                }
-            }));
-        }
+        let slot = gates.entry(session_id.to_owned()).or_default();
+        slot.upgrade().unwrap_or_else(|| {
+            let gate = Arc::new(tokio::sync::Mutex::new(()));
+            *slot = Arc::downgrade(&gate);
+            gate
+        })
+    };
+    tokio::select! {
+        biased;
+        _ = state.shutdown.cancelled() => Ok(None),
+        _ = time::sleep_until(deadline) => Ok(None),
+        guard = gate.lock_owned() => Ok((time::Instant::now() < deadline).then(||
+            AuthMobilitySessionMutationLease { _guard: guard, shutdown: state.shutdown.clone() }
+        )),
     }
 }
 
@@ -668,7 +520,6 @@ mod renewal;
 mod restore;
 mod trusted_sync;
 
-pub use active_ips::effective_session_ips;
 use active_ips::{
     active_ip_touch_is_fresh_for_session, initialize_login_session_mobility_metadata,
     maintain_session_active_ips, parse_active_ip_detail, prune_session_active_ips,
@@ -691,8 +542,21 @@ pub(crate) use renewal::{renew_browser_session, schedule_follow_session_grant_re
 use restore::resolve_bootstrap_owner;
 pub use restore::try_restore_access;
 pub(crate) use restore::{list_active_sessions_by_ip, list_stream_access_sessions_by_ip};
+#[cfg(test)]
+use trusted_sync::sync_browser_session_ip;
 pub(crate) use trusted_sync::sync_browser_session_ip_with_session;
-pub use trusted_sync::{sync_browser_session_ip, sync_trusted_request};
+pub use trusted_sync::sync_trusted_request;
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn active_window_seconds(config: &Value) -> i64 {
+    AuthCredentialSettings::from_config(config).session_ip_mobility_window_seconds
+}
+
+pub(crate) fn enabled_window(config: &Value) -> Option<i64> {
+    let settings = AuthCredentialSettings::from_config(config);
+    settings
+        .session_ip_mobility_enabled
+        .then_some(settings.session_ip_mobility_window_seconds)
+}

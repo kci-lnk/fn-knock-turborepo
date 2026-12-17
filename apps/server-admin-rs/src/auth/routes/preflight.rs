@@ -3,7 +3,6 @@ use super::*;
 
 const EXPIRED_SESSION_BACKGROUND_CLEANUP_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(12);
-const EXPIRED_SESSION_CLEANUP_MARKER_TTL_SECONDS: usize = 30;
 
 pub(super) async fn preflight(
     State(state): State<AppState>,
@@ -335,6 +334,7 @@ pub(super) fn is_strict_whitelist_request(headers: &HeaderMap) -> bool {
 
 #[derive(Debug, Default)]
 pub(super) struct PreflightNormalAccess {
+    pub(super) cache_until_ms: Option<i64>,
     pub(super) authorized: bool,
     pub(super) grant_type: Option<String>,
     pub(super) deny_reason: Option<String>,
@@ -359,7 +359,7 @@ pub(super) struct AuthMobilityRequestIdentity {
 }
 
 impl AuthMobilityRequestIdentity {
-    fn has_app_mobility_signal(&self) -> bool {
+    pub(super) fn has_app_mobility_signal(&self) -> bool {
         self.fnos_token.is_some() || self.trim_media_token.is_some() || self.app_binding.is_some()
     }
 }
@@ -410,7 +410,6 @@ pub(super) async fn resolve_preflight_normal_access(
         });
     }
 
-    let mut session_scope_headers = Vec::new();
     if let Some((_session_id, session)) = browser_session.as_ref() {
         let scope = resolve_session_subdomain_access(state, headers, uri, config, session).await?;
         if !scope.allowed {
@@ -422,7 +421,6 @@ pub(super) async fn resolve_preflight_normal_access(
                 ..Default::default()
             });
         }
-        session_scope_headers = scope.response_headers;
     }
 
     if identity.has_app_mobility_signal() {
@@ -438,14 +436,20 @@ pub(super) async fn resolve_preflight_normal_access(
                 ..Default::default()
             });
         }
-        session_scope_headers = mobility.response_headers;
     }
 
     let restored = auth_mobility::try_restore_access(
         state,
         client_ip,
         auth_mobility::AuthMobilityRestoreIdentity {
-            session_id: identity.session_id.as_deref(),
+            // Avoid loading the presented session a second time just to
+            // discover that this multi-IP request needs no migration.
+            session_id: identity.session_id.as_deref().filter(|_| {
+                !(auth_mobility::enabled_window(config).is_some()
+                    && browser_session
+                        .as_ref()
+                        .is_some_and(|(_, s)| auth_mobility::session_ip_matches(s, client_ip)))
+            }),
             fnos_token: identity.fnos_token.as_deref(),
             trim_media_token: identity.trim_media_token.as_deref(),
             app_binding: identity.app_binding,
@@ -453,9 +457,15 @@ pub(super) async fn resolve_preflight_normal_access(
     )
     .await?;
     if restored.success {
-        let mobility =
-            resolve_mobility_subdomain_access(state, headers, uri, config, client_ip, &identity)
-                .await?;
+        let current = state.storage.store.config_snapshot();
+        if current.as_ref() != config {
+            anyhow::bail!("authorization policy changed during session migration")
+        }
+        let mobility = crate::auth::request_context::fresh_scope(
+            state,
+            resolve_mobility_subdomain_access(state, headers, uri, &current, client_ip, &identity),
+        )
+        .await?;
         if mobility.protected_host && (!mobility.has_owner_session || !mobility.allowed) {
             return Ok(PreflightNormalAccess {
                 authorized: false,
@@ -485,26 +495,62 @@ pub(super) async fn resolve_preflight_normal_access(
     }
 
     if let Some((session_id, session)) = browser_session.as_ref() {
-        if let Err(error) = auth_mobility::sync_browser_session_ip_with_session(
+        let refreshed = auth_mobility::sync_browser_session_ip_with_session(
             state,
             session_id,
             session,
             client_ip,
             "browser-session",
         )
-        .await
-        {
-            tracing::warn!(%error, %session_id, "failed to sync browser session IP");
+        .await?;
+        let Some(live) = refreshed.filter(|s| !login_session_has_expired(s)) else {
+            return Ok(PreflightNormalAccess {
+                invalid_session_cookie: true,
+                ..Default::default()
+            });
+        };
+        let current = state.storage.store.config_snapshot();
+        if current.as_ref() != config {
+            anyhow::bail!("authorization policy changed during session refresh");
         }
-
+        let scope = crate::auth::request_context::fresh_scope(
+            state,
+            resolve_session_subdomain_access(state, headers, uri, &current, &live),
+        )
+        .await?;
+        if !scope.allowed {
+            return Ok(PreflightNormalAccess {
+                deny_reason: Some(REAUTH_SCOPE_DENIED.into()),
+                response_headers: scope.response_headers,
+                ..Default::default()
+            });
+        }
         if access_mode != RequestedAccessMode::StrictWhitelist {
             return Ok(PreflightNormalAccess {
                 authorized: true,
                 grant_type: Some("browser_session".to_string()),
                 invalid_session_cookie,
-                response_headers: session_scope_headers,
-                sliding_session: browser_session
-                    .filter(|(_, session)| session.sliding_expiration.is_some()),
+                response_headers: scope.response_headers,
+                cache_until_ms: if identity.has_app_mobility_signal()
+                    || live.sliding_expiration.is_some()
+                {
+                    None
+                } else {
+                    state
+                        .storage
+                        .store
+                        .browser_cache_deadline(
+                            session_id,
+                            client_ip,
+                            auth_mobility::enabled_window(config),
+                        )
+                        .await
+                        .ok()
+                },
+                sliding_session: live
+                    .sliding_expiration
+                    .is_some()
+                    .then(|| (session_id.clone(), live)),
                 ..Default::default()
             });
         }
@@ -534,7 +580,7 @@ pub(super) async fn resolve_preflight_normal_access(
             });
         }
         // A compiled auto-whitelist snapshot can briefly outlive its owner
-        // session while expiry cleanup waits for the mobility lease. Keep the
+        // session while external publication is pending. Keep the
         // orphan grant fail-closed, but do not misclassify the missing identity
         // as a live credential whose subdomain scope denied the request.
     }
@@ -655,38 +701,15 @@ pub(crate) async fn revoke_expired_presented_session(
     session: &LoginSession,
     config: &Value,
 ) {
-    // Revoke the authoritative key before touching lease-protected secondary
-    // state. Writers recheck this key before publication, so authorization
-    // fails closed immediately even if another request holds the mobility
-    // mutation lease indefinitely.
-    if let Err(error) = state.storage.store.delete_session(session_id).await {
-        tracing::warn!(%error, %session_id, "failed to delete expired auth session authority");
-    }
-
-    let cleanup_marker_key = format!(
-        "fn_knock:auth:expired_session_cleanup:{}",
-        crate::crypto_utils::sha256_hex_str(session_id)
-    );
-    let should_start_cleanup = match state
+    // A single commit removes authority and related auto grants, even when a
+    // refresh owns the in-process gate. Only external publication is deferred.
+    if let Err(error) = state
         .storage
         .store
-        .set_json_value_nx_ex(
-            &cleanup_marker_key,
-            &json!({
-                "sessionId": session_id,
-                "createdAt": time_utils::now_iso(),
-            }),
-            EXPIRED_SESSION_CLEANUP_MARKER_TTL_SECONDS,
-        )
+        .destroy_auth_mobility_session(session_id)
         .await
     {
-        Ok(created) => created,
-        Err(error) => {
-            tracing::warn!(%error, %session_id, "failed to deduplicate expired session cleanup");
-            true
-        }
-    };
-    if !should_start_cleanup {
+        tracing::warn!(%error,%session_id,"expired session revocation failed");
         return;
     }
 
@@ -696,9 +719,6 @@ pub(crate) async fn revoke_expired_presented_session(
     let config = config.clone();
     state.spawn_background("expired-auth-session-cleanup", async move {
         let cleanup = async {
-            if let Err(error) = auth_mobility::destroy_session(&task_state, &session_id).await {
-                tracing::warn!(%error, %session_id, "failed to destroy expired auth session state");
-            }
             if let Err(error) = auth_mobility::revoke_custom_post_login_ip_grant(
                 &task_state,
                 Some(&session),
@@ -716,14 +736,6 @@ pub(crate) async fn revoke_expired_presented_session(
             .is_err()
         {
             tracing::warn!(%session_id, "timed out cleaning expired auth session secondary state");
-        }
-        if let Err(error) = task_state
-            .storage
-            .store
-            .delete_key(&cleanup_marker_key)
-            .await
-        {
-            tracing::debug!(%error, %session_id, "failed to remove expired session cleanup marker");
         }
     });
 }

@@ -149,6 +149,52 @@ pub(super) async fn restore_app_token_binding(
     let Some(owner_session) = state.storage.store.get_session(&owner_session_id).await? else {
         return Ok(false);
     };
+    if binding.as_ref().is_some_and(|v| {
+        mobility_binding_touch_is_fresh(v, &normalized_ip, &owner_session_id, now_seconds())
+    }) {
+        return Ok(sync_browser_session_ip_with_session(
+            state,
+            &owner_session_id,
+            &owner_session,
+            &normalized_ip,
+            sync_source,
+        )
+        .await?
+        .is_some());
+    }
+    let Some(gate) = acquire_auth_mobility_session_mutation_lease(state, &owner_session_id).await?
+    else {
+        return Ok(false);
+    };
+    binding = state
+        .storage
+        .store
+        .get_auth_mobility_binding_for_authorization(subject_type, subject_key)
+        .await?;
+    if binding
+        .as_ref()
+        .and_then(binding_owner_session_id)
+        .as_deref()
+        != Some(owner_session_id.as_str())
+    {
+        return Ok(false);
+    }
+    let Some(owner_session) = state.storage.store.get_session(&owner_session_id).await? else {
+        return Ok(false);
+    };
+    if binding.as_ref().is_some_and(|v| {
+        mobility_binding_touch_is_fresh(v, &normalized_ip, &owner_session_id, now_seconds())
+    }) {
+        return Ok(trusted_sync::sync_under_gate(
+            state,
+            &owner_session_id,
+            &normalized_ip,
+            sync_source,
+            &gate,
+        )
+        .await?
+        .is_some());
+    }
     let expire_at = parse_iso_unix(owner_session.expires_at.as_deref());
     let Some(ttl_seconds) = resolve_proxy_session_ttl(expire_at) else {
         return Ok(false);
@@ -179,7 +225,7 @@ pub(super) async fn restore_app_token_binding(
         return Ok(false);
     }
 
-    if sync_browser_session_ip(state, &owner_session_id, &normalized_ip, sync_source)
+    if trusted_sync::sync_under_gate(state, &owner_session_id, &normalized_ip, sync_source, &gate)
         .await?
         .is_none()
     {
@@ -276,6 +322,18 @@ pub(super) async fn restore_proxy_session(
     let settings = AuthCredentialSettings::from_config(&config);
 
     if settings.session_ip_mobility_enabled {
+        let Some(gate) = acquire_auth_mobility_session_mutation_lease(state, session_id).await?
+        else {
+            return Ok(false);
+        };
+        let Some(session) = state.storage.store.get_session(session_id).await? else {
+            return Ok(false);
+        };
+        let binding = state
+            .storage
+            .store
+            .get_auth_mobility_binding_for_authorization("proxy-session", session_id)
+            .await?;
         if session_ip_matches(&session, &normalized_ip) {
             return Ok(false);
         }
@@ -304,11 +362,15 @@ pub(super) async fn restore_proxy_session(
                 return Ok(false);
             }
         }
-        return Ok(
-            sync_browser_session_ip(state, session_id, &normalized_ip, "proxy-session")
-                .await?
-                .is_some(),
-        );
+        return Ok(trusted_sync::sync_under_gate(
+            state,
+            session_id,
+            &normalized_ip,
+            "proxy-session",
+            &gate,
+        )
+        .await?
+        .is_some());
     }
 
     let Some(binding) = binding else {
@@ -392,9 +454,15 @@ async fn restore_single_ip_proxy_session(
             return Ok(false);
         }
         Ok(
-            sync_browser_session_ip(state, session_id, normalized_ip, "proxy-session")
-                .await?
-                .is_some(),
+            trusted_sync::sync_under_gate(
+                state,
+                session_id,
+                normalized_ip,
+                "proxy-session",
+                &lease,
+            )
+            .await?
+            .is_some(),
         )
     }
     .await;
@@ -442,19 +510,10 @@ async fn list_sessions_by_ip(
     let window = settings
         .session_ip_mobility_enabled
         .then_some(settings.session_ip_mobility_window_seconds);
-    let candidate_ip = normalized_ip.clone();
-    let candidate_settings = settings.clone();
     let candidate_ids = state
         .storage
         .store
-        .map_auth_session_ip_candidates(window, move |candidates| {
-            matching_session_ip_candidate_ids(
-                candidates,
-                &candidate_ip,
-                &candidate_settings,
-                stream,
-            )
-        })
+        .indexed_auth_ip_candidates(normalized_ip.clone(), window, stream)
         .await?;
     let mut owners = Vec::new();
     for session_id in candidate_ids {
@@ -468,6 +527,7 @@ async fn list_sessions_by_ip(
     Ok(owners)
 }
 
+#[cfg(test)]
 pub(super) fn matching_session_ip_candidate_ids(
     candidates: Vec<(String, LoginSession, Vec<Value>)>,
     client_ip: &str,

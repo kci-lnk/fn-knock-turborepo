@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(test)]
 pub async fn sync_browser_session_ip(
     state: &AppState,
     session_id: &str,
@@ -9,7 +10,7 @@ pub async fn sync_browser_session_ip(
     let Some(session) = state.storage.store.get_session(session_id).await? else {
         return Ok(None);
     };
-    sync_browser_session_ip_current(state, session_id, &session, client_ip, source).await
+    sync_browser_session_ip_with_session(state, session_id, &session, client_ip, source).await
 }
 
 pub(crate) async fn sync_browser_session_ip_with_session(
@@ -51,26 +52,93 @@ pub(crate) async fn sync_browser_session_ip_with_session(
         return Ok(Some(session.clone()));
     }
 
-    let Some(live_session) = state.storage.store.get_session(session_id).await? else {
-        return Ok(None);
-    };
-    sync_browser_session_ip_current(
-        state,
-        session_id,
-        &live_session,
-        &normalized_client_ip,
-        source,
-    )
-    .await
+    // Existing activity can be refreshed with a single conditional write.
+    // Creation, changes of address and grant publication stay on the mandatory path.
+    if !session_needs_update && settings.session_ip_mobility_enabled {
+        let window = settings.session_ip_mobility_window_seconds;
+        let observed = now_seconds();
+        let store = &state.storage.store;
+        let detail = store
+            .get_auth_mobility_active_ip_detail_for_authorization(session_id, &normalized_client_ip)
+            .await?
+            .and_then(parse_active_ip_detail);
+        if let Some(detail) = detail
+            && detail.ip == normalized_client_ip
+            && detail.last_seen_at > observed - window
+            && detail.whitelist_record_id.is_some() == is_follow_session_auto_grant(session)
+        {
+            let deadline = crate::auth::diagnostics::refresh_deadline();
+            let refresh = async {
+                let Some(_guard) =
+                    acquire_auth_mobility_session_mutation_lease_until(state, session_id, deadline)
+                        .await?
+                else {
+                    return Ok::<_, anyhow::Error>(false);
+                };
+                if active_ip_touch_is_fresh_for_session(
+                    state,
+                    session_id,
+                    session,
+                    &normalized_client_ip,
+                    &settings,
+                )
+                .await?
+                {
+                    return Ok(false);
+                }
+                Ok(store
+                    .touch_existing_session_ip(
+                        session_id,
+                        &normalized_client_ip,
+                        detail.last_seen_at,
+                        observed,
+                        window,
+                        deadline,
+                    )
+                    .await?)
+            };
+            if matches!(time::timeout_at(deadline, refresh).await, Ok(Ok(true))) {
+                schedule_follow_session_grant_renewal(state, session_id, session);
+            }
+            // Recheck even on successful writes: the caller has yielded the gate.
+            if restore::confirm_session_ip_candidate(
+                state,
+                session_id,
+                &normalized_client_ip,
+                &settings,
+                false,
+            )
+            .await?
+            .is_none()
+            {
+                return Ok(None);
+            }
+            let current = store.get_session(session_id).await?;
+            return Ok(current.filter(|live| {
+                !crate::auth::login_session_has_expired(live)
+                    && session_ip_matches(live, &normalized_client_ip)
+            }));
+        }
+    }
+    let gate = acquire_auth_mobility_session_mutation_lease(state, session_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("session mutation timed out"))?;
+    sync_under_gate(state, session_id, &normalized_client_ip, source, &gate).await
 }
 
-async fn sync_browser_session_ip_current(
+pub(super) async fn sync_under_gate(
     state: &AppState,
     session_id: &str,
-    session: &LoginSession,
     client_ip: &str,
     source: &str,
+    gate: &AuthMobilitySessionMutationLease,
 ) -> anyhow::Result<Option<LoginSession>> {
+    let Some(session) = state.storage.store.get_session(session_id).await? else {
+        return Ok(None);
+    };
+    if crate::auth::login_session_has_expired(&session) {
+        return Ok(None);
+    }
     let config = state.storage.store.config_snapshot();
     let settings = AuthCredentialSettings::from_config(&config);
     let normalized_client_ip = normalized_or_trimmed_ip(client_ip);
@@ -186,18 +254,21 @@ async fn sync_browser_session_ip_current(
         whitelist::sync_reverse_proxy_trusted_ips(state).await;
     }
 
-    let active_ip = record_session_active_ip(RecordSessionActiveIpArgs {
-        state,
-        session_id,
-        session: Some(&updated),
-        client_ip: &normalized_client_ip,
-        source,
-        ip_location: updated.ip_location.as_deref(),
-        whitelist_record_id: None,
-        settings: Some(&settings),
-        sync_reason: "browser-session-ip-refresh",
-        schedule_sync: true,
-    })
+    let active_ip = active_ips::record_with_gate(
+        RecordSessionActiveIpArgs {
+            state,
+            session_id,
+            session: Some(&updated),
+            client_ip: &normalized_client_ip,
+            source,
+            ip_location: updated.ip_location.as_deref(),
+            whitelist_record_id: None,
+            settings: Some(&settings),
+            sync_reason: "browser-session-ip-refresh",
+            schedule_sync: true,
+        },
+        Some(gate),
+    )
     .await?;
     if settings.session_ip_mobility_enabled && active_ip.is_none() {
         return Ok(None);
@@ -253,7 +324,7 @@ pub(super) async fn refresh_proxy_session_binding(
         .await?;
     if let Some(binding) = binding {
         if mobility_binding_touch_is_fresh(&binding, &normalized_ip, session_id, now_seconds()) {
-            sync_browser_session_ip_current(
+            sync_browser_session_ip_with_session(
                 state,
                 session_id,
                 &session,
@@ -286,7 +357,7 @@ pub(super) async fn refresh_proxy_session_binding(
         {
             return Ok(());
         }
-        sync_browser_session_ip_current(
+        sync_browser_session_ip_with_session(
             state,
             session_id,
             &session,
@@ -300,7 +371,7 @@ pub(super) async fn refresh_proxy_session_binding(
     let config = state.storage.store.config_snapshot();
     let settings = AuthCredentialSettings::from_config(&config);
     if settings.session_ip_mobility_enabled {
-        sync_browser_session_ip_current(
+        sync_browser_session_ip_with_session(
             state,
             session_id,
             &session,

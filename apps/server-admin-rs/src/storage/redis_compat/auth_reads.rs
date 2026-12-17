@@ -12,7 +12,7 @@ impl ConnectionManager {
             let now = crate::time_utils::now_ms();
             let values = {
                 let mut statement = tx.prepare_cached(
-                    "SELECT strings.value FROM kv_strings AS strings
+                    "SELECT strings.value FROM runtime_strings AS strings
                      JOIN kv_keys AS keys ON keys.key = strings.key
                      WHERE strings.key = ?1 AND keys.kind = 'string'
                        AND (keys.expires_at_ms IS NULL OR keys.expires_at_ms > ?2)",
@@ -38,7 +38,7 @@ impl ConnectionManager {
     ) -> RedisResult<Option<String>> {
         self.call_auth_read(move |conn| {
             conn.query_row(
-                "SELECT hashes.value FROM kv_hash AS hashes
+                "SELECT hashes.value FROM runtime_hash AS hashes
                  JOIN kv_keys AS keys ON keys.key = hashes.key
                  WHERE hashes.key = ?1 AND hashes.field = ?2 AND keys.kind = 'hash'
                    AND (keys.expires_at_ms IS NULL OR keys.expires_at_ms > ?3)",

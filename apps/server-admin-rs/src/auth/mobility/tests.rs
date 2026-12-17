@@ -236,47 +236,34 @@ async fn canceled_session_mutation_owner_releases_its_lease_promptly() {
         .expect("release replacement lease");
 }
 
-// Deliberately do not poll the acquisition again after SQLite commits. This
-// reproduces cancellation between the database write and receipt of its result.
 #[tokio::test]
-async fn canceled_session_lock_acquisition_cleans_up_committed_write() {
-    use std::{future::Future, task::Poll};
-    let (_directory, state) = mobility_test_state("canceled-lock-acquisition").await;
-    let session_id = "pending-acquisition";
-    let key = auth_mobility_session_mutation_lock_key(session_id);
-    let mut acquisition = Box::pin(acquire_auth_mobility_session_mutation_lease(
-        &state, session_id,
-    ));
-    std::future::poll_fn(|cx| {
-        assert!(acquisition.as_mut().poll(cx).is_pending());
-        Poll::Ready(())
+async fn independent_session_writers_do_not_submit_sqlite_lock_writes() {
+    let (_directory, state) = mobility_test_state("independent-session-gates").await;
+    let database = tokio_rusqlite::rusqlite::Connection::open(&state.settings.sqlite_path).unwrap();
+    database.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let result = time::timeout(std::time::Duration::from_millis(500), async {
+        let _a = acquire_auth_mobility_session_mutation_lease(&state, "a")
+            .await
+            .unwrap()
+            .unwrap();
+        let _b = acquire_auth_mobility_session_mutation_lease(&state, "b")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            acquire_auth_mobility_session_mutation_lease_until(
+                &state,
+                "a",
+                time::Instant::now() + std::time::Duration::from_millis(10)
+            )
+            .await
+            .unwrap()
+            .is_none()
+        );
     })
     .await;
-    // This read is queued behind the submitted write on the primary executor.
-    assert!(
-        state
-            .storage
-            .store
-            .get_json_value(&key)
-            .await
-            .unwrap()
-            .is_some()
-    );
-    drop(acquisition);
-    tokio::time::timeout(std::time::Duration::from_secs(1), async {
-        while state
-            .storage
-            .store
-            .get_json_value(&key)
-            .await
-            .unwrap()
-            .is_some()
-        {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("canceled acquisition left its 120-second lease behind");
+    database.execute_batch("ROLLBACK").unwrap();
+    result.expect("session coordination must not submit SQLite writes");
 }
 
 #[tokio::test]
@@ -302,45 +289,6 @@ async fn canceled_session_lock_waiter_preserves_current_owner() {
 }
 
 #[tokio::test]
-async fn session_lock_deadline_covers_blocked_sqlite_write_and_cleans_late_commit() {
-    let (_directory, state) = mobility_test_state("lock-write-deadline").await;
-    let database = tokio_rusqlite::rusqlite::Connection::open(&state.settings.sqlite_path).unwrap();
-    database.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let key = auth_mobility_session_mutation_lock_key("blocked-writer");
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(1),
-        acquire_auth_mobility_session_mutation_lease_until(
-            &state,
-            "blocked-writer",
-            time::Instant::now() + std::time::Duration::from_millis(30),
-        ),
-    )
-    .await;
-    // Always unlock before asserting, so a test failure cannot strand SQLite.
-    database.execute_batch("ROLLBACK").unwrap();
-    assert!(
-        result
-            .expect("lock deadline did not interrupt SQLite wait")
-            .unwrap()
-            .is_none()
-    );
-    tokio::time::timeout(std::time::Duration::from_secs(1), async {
-        while state
-            .storage
-            .store
-            .get_json_value(&key)
-            .await
-            .unwrap()
-            .is_some()
-        {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("late lock commit was not cleaned up");
-}
-
-#[tokio::test]
 async fn session_lock_does_not_acquire_after_its_deadline() {
     let (_directory, state) = mobility_test_state("expired-lock-deadline").await;
     let result = acquire_auth_mobility_session_mutation_lease_until(
@@ -355,57 +303,13 @@ async fn session_lock_does_not_acquire_after_its_deadline() {
         state
             .storage
             .store
-            .get_json_value(&auth_mobility_session_mutation_lock_key("expired-budget"))
+            .get_json_value(&crate::auth_mobility_keys::session_mutation_lock_key(
+                "expired-budget"
+            ))
             .await
             .unwrap()
             .is_none()
     );
-}
-
-#[tokio::test]
-async fn session_lock_rejects_committed_result_received_after_deadline() {
-    use std::{future::Future, task::Poll};
-    let (_directory, state) = mobility_test_state("late-lock-result").await;
-    let deadline = time::Instant::now() + std::time::Duration::from_millis(50);
-    let key = auth_mobility_session_mutation_lock_key("late-result");
-    let mut acquisition = Box::pin(acquire_auth_mobility_session_mutation_lease_until(
-        &state,
-        "late-result",
-        deadline,
-    ));
-    std::future::poll_fn(|cx| {
-        assert!(acquisition.as_mut().poll(cx).is_pending());
-        Poll::Ready(())
-    })
-    .await;
-    assert!(
-        state
-            .storage
-            .store
-            .get_json_value(&key)
-            .await
-            .unwrap()
-            .is_some()
-    );
-    time::sleep_until(deadline).await;
-    assert!(
-        acquisition.await.unwrap().is_none(),
-        "a ready result must not bypass the deadline"
-    );
-    tokio::time::timeout(std::time::Duration::from_secs(1), async {
-        while state
-            .storage
-            .store
-            .get_json_value(&key)
-            .await
-            .unwrap()
-            .is_some()
-        {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("late successful acquisition was not released");
 }
 
 #[test]
@@ -1108,7 +1012,7 @@ async fn logout_collects_whitelist_left_pending_before_publication() {
 }
 
 #[tokio::test]
-async fn failed_authoritative_session_delete_remains_retryable_after_grant_cleanup() {
+async fn failed_authoritative_session_delete_rolls_back_grant_cleanup_for_retry() {
     let (directory, state) = mobility_test_state("retryable-session-delete").await;
     let session_id = "retryable-session";
     let client_ip = "203.0.113.91";
@@ -1189,8 +1093,8 @@ async fn failed_authoritative_session_delete_remains_retryable_after_grant_clean
             .get_whitelist_record(record_id)
             .await
             .expect("whitelist lookup")
-            .is_none(),
-        "grant cleanup should remain fail-closed"
+            .is_some(),
+        "the grant and session must roll back together"
     );
 
     fault_connection
@@ -2113,4 +2017,104 @@ async fn unbound_session_refresh_with_mobility_disabled_does_not_need_writer() {
             .ip,
         "203.0.113.57"
     );
+}
+
+#[tokio::test]
+async fn hot_session_has_one_touch_and_revocation_does_not_queue_behind_the_gate() {
+    let (_dir, state) = mobility_test_state("hot").await;
+    let s = test_browser_session("203.0.113.18");
+    let store = &state.storage.store;
+    store.add_session("hot", &s, 3600).await.unwrap();
+    let previous = now_seconds() - 300;
+    store
+        .save_auth_mobility_active_ip_detail(
+            "hot",
+            &s.ip,
+            previous,
+            &json!({"ip":s.ip,"lastSeenAt":previous}),
+            3600,
+        )
+        .await
+        .unwrap();
+    let db = tokio_rusqlite::rusqlite::Connection::open(&state.settings.sqlite_path).unwrap();
+    db.execute_batch("CREATE TABLE touches(n INTEGER); CREATE TRIGGER count_touch AFTER UPDATE ON auth_session_ips BEGIN INSERT INTO touches VALUES(1); END;").unwrap();
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..32 {
+        let (state, s) = (state.clone(), s.clone());
+        tasks.spawn(async move {
+            sync_browser_session_ip_with_session(&state, "hot", &s, &s.ip, "test")
+                .await
+                .unwrap()
+                .is_some()
+        });
+    }
+    while let Some(result) = tasks.join_next().await {
+        assert!(result.unwrap())
+    }
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM touches", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    let deadline = store
+        .browser_cache_deadline("hot", &s.ip, Some(1200))
+        .await
+        .unwrap();
+    assert!(deadline > time_utils::now_ms() && deadline <= (now_seconds() + 1200) * 1000);
+    let _guard = acquire_auth_mobility_session_mutation_lease(&state, "hot")
+        .await
+        .unwrap()
+        .unwrap();
+    time::timeout(
+        std::time::Duration::from_secs(1),
+        cleanup::destroy_session_state(&state, "hot"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(store.get_session("hot").await.unwrap().is_none());
+    assert_eq!(
+        store
+            .browser_cache_deadline("hot", &s.ip, Some(1200))
+            .await
+            .unwrap(),
+        -1
+    );
+}
+
+#[tokio::test]
+async fn budget_expiry_rechecks_authority_and_rejects_concurrent_logout() {
+    let (_dir, state) = mobility_test_state("budget").await;
+    let s = test_browser_session("203.0.113.19");
+    let previous = now_seconds() - 300;
+    let store = &state.storage.store;
+    store.add_session("budget", &s, 3600).await.unwrap();
+    store
+        .save_auth_mobility_active_ip_detail(
+            "budget",
+            &s.ip,
+            previous,
+            &json!({"ip":s.ip,"lastSeenAt":previous}),
+            3600,
+        )
+        .await
+        .unwrap();
+    let _guard = acquire_auth_mobility_session_mutation_lease(&state, "budget")
+        .await
+        .unwrap()
+        .unwrap();
+    let refresh = || sync_browser_session_ip_with_session(&state, "budget", &s, &s.ip, "test");
+    assert!(
+        time::timeout(std::time::Duration::from_millis(750), refresh())
+            .await
+            .unwrap()
+            .unwrap()
+            .is_some()
+    );
+    let (result, revoked) = tokio::join!(refresh(), async {
+        time::sleep(std::time::Duration::from_millis(20)).await;
+        store.destroy_auth_mobility_session("budget").await
+    });
+    revoked.unwrap();
+    assert!(result.unwrap().is_none());
 }

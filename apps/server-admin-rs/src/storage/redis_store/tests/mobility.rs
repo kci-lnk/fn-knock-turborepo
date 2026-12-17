@@ -317,23 +317,23 @@ async fn mobility_whitelist_snapshot_matches_atomic_destroy_and_ignores_foreign_
         "whitelist:pending".to_string(),
         "whitelist:proxy".to_string(),
     ];
-    let typed = store
-        .typed
-        .typed_mobility
-        .load_session(session_id)
-        .await
-        .expect("load typed mobility aggregate")
-        .expect("typed mobility aggregate exists");
-    assert!(typed.session.is_some());
-    assert!(typed.timeline.is_some());
-    assert!(typed.summary.is_some());
-    assert_eq!(typed.binding_index.len(), 3);
-    assert_eq!(typed.bindings.len(), 3);
-    assert_eq!(typed.active_ips.len(), 1);
-    assert_eq!(typed.pending_whitelist.len(), 2);
-    assert_eq!(typed.whitelist_owners.len(), 1);
-    assert!(typed.mutation_lock.is_some());
-    assert_eq!(store.typed.typed_mobility.counts().await.unwrap(), (2, 0));
+    assert!(store.get_session_value(session_id).await.unwrap().is_some());
+    assert_eq!(
+        store
+            .list_auth_mobility_active_ip_details(session_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        store
+            .list_auth_mobility_session_binding_keys(session_id)
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
     assert_eq!(
         store
             .list_auth_mobility_session_whitelist_ids(session_id)
@@ -355,13 +355,13 @@ async fn mobility_whitelist_snapshot_matches_atomic_destroy_and_ignores_foreign_
             .expect("load destroyed session authority")
             .is_none()
     );
-    let destroyed_typed = store
-        .typed
-        .typed_mobility
-        .load_session(session_id)
-        .await
-        .expect("load typed aggregate immediately after destroy");
-    assert!(destroyed_typed.is_none());
+    assert!(
+        store
+            .list_auth_mobility_active_ip_details(session_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         store
             .get_auth_mobility_binding("fnos-token", foreign_subject)
@@ -389,7 +389,7 @@ async fn mobility_whitelist_snapshot_matches_atomic_destroy_and_ignores_foreign_
 }
 
 #[tokio::test]
-async fn typed_mobility_failure_rolls_back_the_authoritative_session_write() {
+async fn indexed_storage_error_rolls_back_session_and_pending_grant() {
     let dir = tempfile::tempdir().expect("create temp dir");
     let path = dir.path().join("fn-knock.sqlite3");
     let store = Store::connect(&path).await.expect("open store");
@@ -408,7 +408,10 @@ async fn typed_mobility_failure_rolls_back_the_authoritative_session_write() {
     connection
         .execute_batch(
             "CREATE TRIGGER fail_typed_mobility_insert
-             BEFORE INSERT ON mobility_session_aggregates
+             BEFORE INSERT ON auth_sessions
+             BEGIN SELECT RAISE(ABORT,'injected typed mobility failure'); END;
+             CREATE TRIGGER fail_pending BEFORE INSERT ON kv_hash
+             WHEN NEW.key GLOB 'fn_knock:auth_mobility:session_pending_whitelist:*'
              BEGIN
                SELECT RAISE(ABORT, 'injected typed mobility failure');
              END;",
@@ -439,15 +442,6 @@ async fn typed_mobility_failure_rolls_back_the_authoritative_session_write() {
             .expect("read rolled back session")
             .is_none()
     );
-    assert!(
-        store
-            .typed
-            .typed_mobility
-            .load_session("typed-mobility-failure")
-            .await
-            .expect("read rolled back typed aggregate")
-            .is_none()
-    );
     let eval_error = store
         .add_auth_mobility_pending_whitelist(
             "typed-mobility-eval-failure",
@@ -469,134 +463,6 @@ async fn typed_mobility_failure_rolls_back_the_authoritative_session_write() {
             .expect("read rolled back EVAL aggregate")
             .is_empty()
     );
-}
-
-#[tokio::test]
-async fn corrupt_typed_mobility_shadow_returns_legacy_snapshot_and_repairs() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let path = dir.path().join("fn-knock.sqlite3");
-    let store = Store::connect(&path).await.expect("open store");
-    let session_id = "typed-mobility-repair";
-    store
-        .set_json_value(
-            &crate::auth_session_keys::session_key(session_id),
-            &json!({ "live": true }),
-        )
-        .await
-        .expect("seed session");
-    assert!(
-        store
-            .add_auth_mobility_pending_whitelist(
-                session_id,
-                "whitelist:repair",
-                "fn_knock:test:repair-owner",
-                3_600,
-            )
-            .await
-            .expect("seed pending whitelist")
-    );
-
-    let connection = open_fixture_connection(&path);
-    connection
-        .execute(
-            "UPDATE mobility_session_aggregates SET aggregate_json = 'not-json' WHERE session_id = ?1",
-            [session_id],
-        )
-        .unwrap();
-    drop(connection);
-
-    assert_eq!(
-        store
-            .list_auth_mobility_session_whitelist_ids(session_id)
-            .await
-            .expect("legacy snapshot survives corrupt typed shadow"),
-        vec!["whitelist:repair".to_string()]
-    );
-    let repaired = store
-        .typed
-        .typed_mobility
-        .load_session(session_id)
-        .await
-        .expect("load repaired typed shadow")
-        .expect("repaired typed shadow exists");
-    assert_eq!(repaired.pending_whitelist.len(), 1);
-    assert_eq!(repaired.pending_whitelist[0].record_id, "whitelist:repair");
-    let status = store.typed_mobility_shadow_status();
-    assert!(!status.healthy);
-    assert_eq!(status.mismatch_count, 1);
-    assert_eq!(status.phase, "dual_write_shadow");
-}
-
-#[tokio::test]
-async fn auth_session_reads_repair_shadow_but_never_authorize_typed_only_state() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    let path = dir.path().join("fn-knock.sqlite3");
-    let store = Store::connect(&path).await.expect("open store");
-    let session_id = "auth-session-shadow-authority";
-    let session = new_login_session(session_id, "Legacy authority", "192.0.2.91", "test", 3_600);
-    store
-        .add_session(session_id, &session, 3_600)
-        .await
-        .expect("seed authoritative session");
-
-    let connection = open_fixture_connection(&path);
-    connection
-        .execute(
-            "UPDATE mobility_session_aggregates SET aggregate_json = 'not-json' WHERE session_id = ?1",
-            [session_id],
-        )
-        .unwrap();
-    drop(connection);
-
-    let legacy_read = store
-        .get_session(session_id)
-        .await
-        .expect("read legacy session despite corrupt shadow")
-        .expect("legacy session remains authoritative");
-    assert_eq!(
-        serde_json::to_value(&legacy_read).unwrap(),
-        serde_json::to_value(&session).unwrap()
-    );
-    let repaired = store
-        .typed
-        .typed_mobility
-        .load_session(session_id)
-        .await
-        .expect("load repaired aggregate")
-        .expect("repaired aggregate exists");
-    assert_eq!(
-        repaired.session.expect("typed session component").value,
-        serde_json::to_value(&session).unwrap()
-    );
-
-    let connection = open_fixture_connection(&path);
-    connection
-        .execute(
-            "DELETE FROM kv_keys WHERE key = ?1",
-            [crate::auth_session_keys::session_key(session_id)],
-        )
-        .unwrap();
-    drop(connection);
-
-    assert!(
-        store
-            .get_session(session_id)
-            .await
-            .expect("typed-only state must not authorize")
-            .is_none()
-    );
-    assert!(
-        store
-            .typed
-            .typed_mobility
-            .load_session(session_id)
-            .await
-            .expect("load aggregate after typed-only repair")
-            .is_none()
-    );
-    let status = store.typed_mobility_shadow_status();
-    assert!(!status.healthy);
-    assert_eq!(status.mismatch_count, 2);
 }
 
 #[tokio::test]
@@ -626,7 +492,7 @@ async fn auth_session_and_mobility_destroy_roll_back_as_one_transaction() {
     connection
         .execute_batch(
             "CREATE TRIGGER fail_typed_mobility_delete
-             BEFORE DELETE ON mobility_session_aggregates
+             BEFORE DELETE ON auth_sessions
              BEGIN
                SELECT RAISE(ABORT, 'injected typed mobility delete failure');
              END;",

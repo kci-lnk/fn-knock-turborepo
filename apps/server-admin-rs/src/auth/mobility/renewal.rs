@@ -28,7 +28,20 @@ pub(crate) async fn renew_browser_session(
         return Ok(SessionRenewal::Unchanged);
     }
     let store = &state.storage.store;
-    match time::timeout(RENEWAL_IO_BUDGET, store.renew_login_session(session_id)).await {
+    let deadline = crate::auth::diagnostics::refresh_deadline();
+    let renew = async {
+        let Some(_gate) =
+            acquire_auth_mobility_session_mutation_lease_until(state, session_id, deadline).await?
+        else {
+            anyhow::bail!("session renewal budget exhausted");
+        };
+        Ok::<_, anyhow::Error>(
+            store
+                .renew_login_session_until(session_id, deadline)
+                .await?,
+        )
+    };
+    match time::timeout_at(deadline, renew).await {
         Ok(Ok(renewal)) => return Ok(renewal),
         Ok(Err(error)) => {
             tracing::warn!(%error, %session_id, "could not persist login session renewal")
@@ -39,10 +52,14 @@ pub(crate) async fn renew_browser_session(
     // has a live session. Recheck authority so a concurrent revocation wins.
     let current = time::timeout(RENEWAL_IO_BUDGET, store.get_session(session_id)).await??;
     Ok(
-        if current
-            .as_ref()
-            .is_some_and(|session| !crate::auth::login_session_has_expired(session))
-        {
+        if current.as_ref().is_some_and(|session| {
+            !crate::auth::login_session_has_expired(session)
+                && session.ip == snapshot.ip
+                && session.credential_id == snapshot.credential_id
+                && session.subdomain_access == snapshot.subdomain_access
+                && session.grant_type == snapshot.grant_type
+                && session.login_time == snapshot.login_time
+        }) {
             SessionRenewal::Unchanged
         } else {
             SessionRenewal::Expired

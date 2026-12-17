@@ -50,7 +50,10 @@ pub(super) async fn list_providers(state: &AppState) -> crate::storage::StorageR
 pub(super) async fn public_providers(
     state: &AppState,
 ) -> crate::storage::StorageResult<Vec<Value>> {
-    Ok(list_providers(state)
+    Ok(state
+        .storage
+        .store
+        .auth_provider_documents(PROVIDERS_INDEX_KEY, super::PROVIDERS_DATA_KEY_PREFIX)
         .await?
         .into_iter()
         .filter(|provider| provider.get("enabled").and_then(Value::as_bool) == Some(true))

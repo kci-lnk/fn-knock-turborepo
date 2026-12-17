@@ -82,7 +82,6 @@ pub(super) struct TypedRepositories {
     pub(super) typed_hmac_nonce: TypedHmacNonceRepository,
     pub(super) typed_identity_runtime: TypedIdentityRuntimeRepository,
     pub(super) typed_login_backoff: TypedLoginBackoffRepository,
-    pub(super) typed_mobility: TypedMobilityRepository,
     pub(super) typed_notification_runtime: TypedNotificationRuntimeRepository,
     pub(super) typed_notifications: TypedNotificationRepository,
     pub(super) typed_passkey_runtime: TypedPasskeyRuntimeRepository,

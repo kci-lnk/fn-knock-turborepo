@@ -803,3 +803,79 @@ test("credential kind accepts only documented session fixture types", () => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /credential-kind must be totp or password/);
 });
+
+test("mixed and spread traffic traverse all seeded sessions and check denials", () => {
+  for (const count of [64, 1024]) {
+    const cookies = new Set();
+    for (let index = 0; index < count * 11; index++) {
+      const spread = requestSpec("session_spread", index, "load", count);
+      assert.equal(
+        spread.headers.cookie,
+        `x-go-reauth-proxy-session-id=authperf-session-${index % count}`,
+      );
+      const spec = requestSpec("session_mixed", index, "load", count);
+      if (index % 11 === 10) {
+        assert.equal(spec.expected, "redirect");
+        assert.ok(
+          validateResponse(spec, {
+            status: 200,
+            headers: { "x-authperf-origin": marker },
+            body: marker,
+          }),
+        );
+      } else if (index % 11 === 9) {
+        assert.equal(spec.headers.host, "grant.authperf.test");
+      } else if (index % 11 === 8) {
+        assert.equal(spec.expected, "session");
+      } else {
+        cookies.add(spec.headers.cookie);
+      }
+    }
+    assert.equal(cookies.size, count);
+  }
+});
+
+test("recovery windows merge worker histograms and retain failed requests", () => {
+  const sample = (ms, count, failures) => ({
+    requests: count,
+    failures,
+    histogram: [],
+    statuses: {},
+    anomalies: [],
+    outcomes: { origin: count - failures, failure: failures },
+    elapsed_ms: 10000,
+    windows: { 0: { failures, histogram: { [ms]: count } } },
+  });
+  const stats = mergeMeasurements([sample(100, 2, 1), sample(1, 98, 0)]);
+  assert.deepEqual(stats.windows, [
+    { offset_seconds: 0, requests: 100, failures: 1, p99_ms: 100 },
+  ]);
+  assert.deepEqual(stats.outcomes, { origin: 99, failure: 1 });
+});
+
+test("suite can schedule a two-hour mix or three burst cycles with unrelated keys", async () => {
+  const { buildSuite } = await import("../auth-performance-suite.mjs");
+  const options = {
+    mode: "soak",
+    routes: "session_mixed",
+    concurrency: "32",
+    sessions: "1024",
+    "noise-keys": "100000",
+    warmup: "60",
+    seconds: "7200",
+  };
+  const config = { baseline: { name: "old" }, candidates: [{ name: "new" }] };
+  const plan = buildSuite(config, options);
+  assert.equal(plan.jobs[0].args["--seconds"], "7200");
+  assert.equal(plan.jobs[0].args["--noise-keys"], "100000");
+  assert.equal(
+    buildSuite(config, { ...options, seconds: "60", bursts: "1" }).jobs[0].args[
+      "--bursts"
+    ],
+    "1",
+  );
+  assert.throws(() => buildSuite(config, { ...options, mode: "paired" }));
+  assert.throws(() =>
+    buildSuite(config, { ...options, "noise-keys": "100001" }),
+  );
+});

@@ -160,6 +160,13 @@ pub(super) async fn record_browser_session_login(
 pub(super) async fn record_session_active_ip(
     args: RecordSessionActiveIpArgs<'_>,
 ) -> anyhow::Result<Option<Value>> {
+    record_with_gate(args, None).await
+}
+
+pub(super) async fn record_with_gate(
+    args: RecordSessionActiveIpArgs<'_>,
+    held: Option<&AuthMobilitySessionMutationLease>,
+) -> anyhow::Result<Option<Value>> {
     let settings = if let Some(settings) = args.settings {
         settings.clone()
     } else {
@@ -200,36 +207,34 @@ pub(super) async fn record_session_active_ip(
         .state
         .storage
         .store
-        .get_auth_mobility_active_ip_detail(args.session_id, &normalized_ip)
+        .get_auth_mobility_active_ip_detail_for_authorization(args.session_id, &normalized_ip)
         .await?;
     let existing = existing_value.clone().and_then(parse_active_ip_detail);
     if active_ip_detail_touch_is_fresh(existing.as_ref(), &session, now, window_seconds) {
         return Ok(existing_value);
     }
 
-    let Some(lease) =
-        acquire_auth_mobility_session_mutation_lease(args.state, args.session_id).await?
-    else {
-        anyhow::bail!("Timed out waiting for auth mobility session mutation lock");
-    };
-    let result = async {
-        let Some(live_session) = args
-            .state
-            .storage
-            .store
-            .get_session(args.session_id)
+    let owned;
+    let lease = if let Some(gate) = held {
+        gate
+    } else {
+        owned = acquire_auth_mobility_session_mutation_lease(args.state, args.session_id)
             .await?
-        else {
-            return Ok(None);
-        };
-        record_session_active_ip_locked(&args, &settings, &normalized_ip, &live_session, &lease)
-            .await
-    }
-    .await;
-    if let Err(error) = lease.release().await {
-        tracing::warn!(%error, session_id = args.session_id, "failed to release auth mobility session mutation lock");
-    }
-    result
+            .ok_or_else(|| {
+                anyhow::anyhow!("Timed out waiting for auth mobility session mutation lock")
+            })?;
+        &owned
+    };
+    let Some(live_session) = args
+        .state
+        .storage
+        .store
+        .get_session(args.session_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    record_session_active_ip_locked(&args, &settings, &normalized_ip, &live_session, lease).await
 }
 
 async fn record_session_active_ip_locked(
@@ -254,7 +259,7 @@ async fn record_session_active_ip_locked(
         .state
         .storage
         .store
-        .get_auth_mobility_active_ip_detail(args.session_id, normalized_ip)
+        .get_auth_mobility_active_ip_detail_for_authorization(args.session_id, normalized_ip)
         .await?;
     let existing = existing_value.clone().and_then(parse_active_ip_detail);
     if active_ip_detail_touch_is_fresh(existing.as_ref(), session, now, window_seconds) {
@@ -664,32 +669,6 @@ pub(super) async fn prune_session_active_ips(
         whitelist::sync_reverse_proxy_trusted_ips(state).await;
     }
     Ok(ips_to_remove.len())
-}
-
-pub async fn effective_session_ips(
-    state: &AppState,
-    session_id: &str,
-    session: &LoginSession,
-    settings_value: &Value,
-) -> anyhow::Result<Vec<String>> {
-    let settings = AuthCredentialSettings::from_config(settings_value);
-    if !settings.session_ip_mobility_enabled {
-        let ip = normalized_or_trimmed_ip(&session.ip);
-        return Ok((!ip.is_empty()).then_some(ip).into_iter().collect());
-    }
-    let since = now_seconds() - settings.session_ip_mobility_window_seconds + 1;
-    let mut ips = state
-        .storage
-        .store
-        .list_auth_mobility_recent_active_ip_details(session_id, since)
-        .await?
-        .into_iter()
-        .filter_map(parse_active_ip_detail)
-        .map(|detail| detail.ip)
-        .collect::<Vec<_>>();
-    ips.sort();
-    ips.dedup();
-    Ok(ips)
 }
 
 #[derive(Clone, Debug)]

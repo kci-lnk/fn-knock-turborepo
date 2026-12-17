@@ -28,13 +28,18 @@ async fn oidc_get_provider_unverified(
         .store
         .get_json_value(&provider_key(id))
         .await?;
-    if let Some(record) = provider.as_mut()
-        && record["type"] == "fnknock_qq"
+    if let Some(record) = provider.as_mut() {
+        prepare_public_credentials(record);
+    }
+    Ok(provider)
+}
+
+fn prepare_public_credentials(record: &mut Value) {
+    if record["type"] == "fnknock_qq"
         && let Some(config) = record["connection_config"].as_object_mut()
     {
         apply_qq_public_credentials(config);
     }
-    Ok(provider)
 }
 
 pub(super) async fn oidc_list_providers(
@@ -67,9 +72,14 @@ pub(super) async fn oidc_list_providers(
 pub(crate) async fn oidc_public_providers(
     state: &AppState,
 ) -> crate::storage::StorageResult<Vec<Value>> {
-    Ok(oidc_list_providers(state)
+    Ok(state.storage.store
+        .auth_provider_documents(PROVIDERS_INDEX_KEY, super::PROVIDERS_DATA_KEY_PREFIX)
         .await?
         .into_iter()
+        .map(|mut provider| {
+            prepare_public_credentials(&mut provider);
+            provider
+        })
         .filter(|provider| provider.get("enabled").and_then(Value::as_bool) == Some(true))
         .filter(|provider| missing_required_provider_fields(provider).is_empty())
         .map(|provider| {

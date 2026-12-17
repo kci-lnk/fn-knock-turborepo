@@ -212,7 +212,7 @@ pub(crate) fn string_get_tx(
         return Ok(None);
     }
     tx.query_row(
-        "SELECT value FROM kv_strings WHERE key = ?1",
+        "SELECT value FROM runtime_strings WHERE key = ?1",
         params![key],
         |row| row.get::<_, String>(0),
     )
@@ -231,8 +231,8 @@ pub(super) fn strings_get_tx(
     for batch in keys.chunks(MGET_BATCH_SIZE) {
         let placeholders = vec!["?"; batch.len()].join(",");
         let sql = format!(
-            "SELECT k.key, k.kind, k.expires_at_ms, s.value
-             FROM kv_keys AS k LEFT JOIN kv_strings AS s ON s.key = k.key
+            "SELECT k.key, k.kind, k.expires_at_ms, (SELECT s.value FROM runtime_strings s WHERE s.key=k.key)
+             FROM kv_keys AS k
              WHERE k.key IN ({placeholders})"
         );
         let read_at = now_ms();
@@ -299,10 +299,7 @@ pub(super) fn set_string_tx(
     expires_at_ms: Option<i64>,
 ) -> RedisResult<()> {
     ensure_key_with_ttl_policy_tx(tx, key, "string", expires_at_ms, false)?;
-    tx.execute(
-        "INSERT OR REPLACE INTO kv_strings(key, value) VALUES (?1, ?2)",
-        params![key, value],
-    )?;
+    write_runtime_string(tx, key, value, false)?;
     Ok(())
 }
 
@@ -312,10 +309,7 @@ pub(super) fn set_string_preserve_ttl_tx(
     value: &str,
 ) -> RedisResult<()> {
     ensure_key_tx(tx, key, "string", None)?;
-    tx.execute(
-        "INSERT OR REPLACE INTO kv_strings(key, value) VALUES (?1, ?2)",
-        params![key, value],
-    )?;
+    write_runtime_string(tx, key, value, false)?;
     Ok(())
 }
 
@@ -537,7 +531,7 @@ pub(super) fn delete_collection_key_if_empty_tx(
     kind: &str,
 ) -> RedisResult<()> {
     let table = match kind {
-        "hash" => "kv_hash",
+        "hash" => hash_table(key),
         "list" => "kv_list",
         "set" => "kv_set",
         "zset" => "kv_zset",
@@ -562,4 +556,88 @@ pub(super) fn immediate_transaction(
     conn: &mut rusqlite::Connection,
 ) -> rusqlite::Result<rusqlite::Transaction<'_>> {
     conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+}
+
+// The table name is always chosen here, never supplied by an RPC or a key.
+fn string_table(key: &str) -> &'static str {
+    if key.starts_with("fn_knock:session:") {
+        return "auth_sessions";
+    }
+    if let Some(suffix) = key.strip_prefix("fn_knock:auth_mobility:") {
+        if suffix.starts_with("binding:") {
+            return "auth_bindings";
+        }
+        if suffix.starts_with("whitelist:") && suffix.ends_with(":session") {
+            return "auth_grant_owners";
+        }
+        if suffix.starts_with("summary:") || suffix.starts_with("timeline:") {
+            return "auth_session_events";
+        }
+    }
+    "kv_strings"
+}
+
+pub(super) fn write_runtime_string(
+    tx: &rusqlite::Transaction<'_>,
+    key: &str,
+    value: &str,
+    update_only: bool,
+) -> RedisResult<usize> {
+    let table = string_table(key);
+    if table == "auth_sessions" {
+        let sql = if update_only {
+            "UPDATE auth_sessions SET value=?2,ip=?3,revision=revision+1 WHERE key=?1"
+        } else {
+            "INSERT INTO auth_sessions(key,value,ip) VALUES(?1,?2,?3)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value,ip=excluded.ip,revision=revision+1 WHERE value IS NOT excluded.value"
+        };
+        return Ok(tx
+            .prepare_cached(sql)?
+            .execute(params![key, value, auth_index_ip(value)])?);
+    }
+    let sql = if update_only {
+        format!("UPDATE {table} SET value=?2 WHERE key=?1")
+    } else if table == "kv_strings" {
+        "INSERT OR REPLACE INTO kv_strings(key,value) VALUES(?1,?2)".into()
+    } else {
+        format!(
+            "INSERT INTO {table}(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value IS NOT excluded.value"
+        )
+    };
+    Ok(tx.prepare_cached(&sql)?.execute(params![key, value])?)
+}
+
+pub(super) fn hash_table(key: &str) -> &'static str {
+    if key.starts_with("fn_knock:auth_mobility:active_ip_details:") {
+        "auth_session_ips"
+    } else {
+        "kv_hash"
+    }
+}
+
+pub(super) fn auth_index_ip(raw: &str) -> String {
+    let parsed = serde_json::from_str::<serde_json::Value>(raw).unwrap_or_default();
+    crate::http_utils::normalize_session_client_ip(parsed["ip"].as_str().unwrap_or_default())
+        .parse::<std::net::IpAddr>()
+        .map(|ip| ip.to_string())
+        .unwrap_or_default()
+}
+
+pub(super) fn write_hash_field(
+    tx: &rusqlite::Transaction<'_>,
+    key: &str,
+    field: &str,
+    value: &str,
+) -> RedisResult<()> {
+    if hash_table(key) == "auth_session_ips" {
+        tx.prepare_cached(
+            "INSERT INTO auth_session_ips(key,field,value,ip) VALUES (?1,?2,?3,?4)
+           ON CONFLICT(key,field) DO UPDATE SET value=excluded.value,ip=excluded.ip",
+        )?
+        .execute(params![key, field, value, auth_index_ip(value)])?;
+    } else {
+        tx.prepare_cached("INSERT OR REPLACE INTO kv_hash(key,field,value) VALUES (?1,?2,?3)")?
+            .execute(params![key, field, value])?;
+    }
+    Ok(())
 }

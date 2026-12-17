@@ -2156,6 +2156,8 @@ impl DiagnosticLogger {
                     | "phase"
                     | "phase_active_ms"
                     | "phase_elapsed_ms"
+                    | "auth_mode"
+                    | "capacity_wait_ms"
             )
         });
         let record = json!({

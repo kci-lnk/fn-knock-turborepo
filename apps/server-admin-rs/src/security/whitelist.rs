@@ -17,7 +17,6 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use crate::{
-    auth_mobility,
     cidr::{CompiledIpSet, compile_ip_set, union_ip_sets},
     http_utils::{normalize_ip, normalize_session_client_ip},
     i18n::Translator,
@@ -165,6 +164,31 @@ pub(crate) fn whitelist_openapi_routes() -> OpenApiRouter<AppState> {
 }
 
 pub fn start_whitelist_tasks(state: AppState) {
+    // Catch committed revocations even when the initiating HTTP request died
+    // before scheduling maintenance. Leave the marker dirty on partial failure.
+    let publisher = state.clone();
+    state.spawn_background("auth-publication-retry", async move {
+        let mut delay=2;
+        loop {
+            tokio::select! {
+                _=publisher.shutdown.cancelled()=>break,
+                _=time::sleep(std::time::Duration::from_secs(delay))=>{}
+            }
+            let retry=async {
+                if publisher.storage.store.auth_publication_pending().await?.is_some() {
+                    sync_reverse_proxy_trusted_ips_inner(&publisher).await?;
+                }
+                Ok::<_,anyhow::Error>(())
+            };
+            tokio::select!{
+                _=publisher.shutdown.cancelled()=>break,
+                result=retry=>match result {
+                    Ok(())=>delay=2,
+                    Err(error)=>{tracing::warn!(%error,"auth publication pending"); delay=(delay*2).min(60);}
+                }
+            }
+        }
+    });
     let maintenance_state = state.clone();
     state.spawn_background("whitelist-maintenance", async move {
         let mut next_wakeup = Some(now_seconds());
@@ -1440,6 +1464,17 @@ async fn sync_reverse_proxy_trusted_ips_inner(state: &AppState) -> anyhow::Resul
     let phase = crate::auth::diagnostics::enter("whitelist_lock");
     let _guard = state.security.whitelist_runtime_sync_lock.lock().await;
     drop(phase);
+    let pending = state.storage.store.auth_publication_pending().await?;
+    let barrier = if let Some(revision) = pending {
+        state
+            .storage
+            .store
+            .pending_auth_barrier()
+            .await?
+            .filter(|v| *v <= revision)
+    } else {
+        None
+    };
     let _phase = crate::auth::diagnostics::enter("whitelist_sync");
     rebuild_whitelist_ipset_snapshots(state).await?;
     let runtime = compile_reverse_proxy_trusted_ips(state).await?;
@@ -1466,6 +1501,11 @@ async fn sync_reverse_proxy_trusted_ips_inner(state: &AppState) -> anyhow::Resul
         .store
         .save_gateway_trusted_client_ips_runtime(&runtime)
         .await?;
+    let cache_result = if let Some(revision) = barrier {
+        state.gateway.client.invalidate_auth_cache(revision).await
+    } else {
+        Ok(())
+    };
     let gateway_payload = json!({
         "enabled": runtime.get("enabled").and_then(Value::as_bool).unwrap_or(false),
         "ips": if runtime.get("enabled").and_then(Value::as_bool).unwrap_or(false) {
@@ -1479,21 +1519,24 @@ async fn sync_reverse_proxy_trusted_ips_inner(state: &AppState) -> anyhow::Resul
         "updated_at": runtime.get("updated_at").cloned().unwrap_or(Value::Null)
     });
     let phase = crate::auth::diagnostics::enter("whitelist_gateway_publish");
-    let value = state
-        .gateway
-        .client
-        .set_reverse_proxy_throttle_exempt_ips(&gateway_payload)
-        .await?;
-    ensure_gateway_ip_runtime_applied(
-        "reverse proxy throttle exemption",
-        &gateway_payload,
-        &value,
-        true,
-        false,
-    )?;
+    let throttle = async {
+        let value = state
+            .gateway
+            .client
+            .set_reverse_proxy_throttle_exempt_ips(&gateway_payload)
+            .await?;
+        ensure_gateway_ip_runtime_applied(
+            "reverse proxy throttle exemption",
+            &gateway_payload,
+            &value,
+            true,
+            false,
+        )
+    }
+    .await;
     drop(phase);
     let phase = crate::auth::diagnostics::enter("whitelist_firewall_sync");
-    sync_direct_firewall_whitelist_from_snapshot(state).await?;
+    let firewall = sync_direct_firewall_whitelist_from_snapshot(state).await;
     drop(phase);
     let trusted_payload = json!({
         "ips": ips,
@@ -1503,18 +1546,38 @@ async fn sync_reverse_proxy_trusted_ips_inner(state: &AppState) -> anyhow::Resul
         "updated_at": runtime.get("updated_at").cloned().unwrap_or(Value::Null)
     });
     let _phase = crate::auth::diagnostics::enter("whitelist_gateway_publish");
-    let trusted_result = state
-        .gateway
-        .client
-        .set_gateway_trusted_client_ips(&trusted_payload)
-        .await?;
-    ensure_gateway_ip_runtime_applied(
-        "gateway trusted client IP",
-        &trusted_payload,
-        &trusted_result,
-        false,
-        true,
-    )?;
+    let trusted = async {
+        let trusted_result = state
+            .gateway
+            .client
+            .set_gateway_trusted_client_ips(&trusted_payload)
+            .await?;
+        ensure_gateway_ip_runtime_applied(
+            "gateway trusted client IP",
+            &trusted_payload,
+            &trusted_result,
+            false,
+            true,
+        )
+    }
+    .await;
+    if let Some(revision) = pending {
+        state
+            .storage
+            .store
+            .confirm_auth_publication(
+                revision,
+                barrier.filter(|_| cache_result.is_ok()),
+                throttle.is_ok(),
+                firewall.is_ok(),
+                trusted.is_ok(),
+            )
+            .await?;
+    }
+    cache_result?;
+    throttle?;
+    firewall?;
+    trusted?;
     Ok(())
 }
 
@@ -1635,7 +1698,11 @@ async fn compile_reverse_proxy_trusted_ips(state: &AppState) -> anyhow::Result<V
         .pointer("/auth_credential_settings/session_ip_mobility_enabled")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let sessions = state.storage.store.list_session_values().await?;
+    let sessions = if mobility_enabled {
+        Vec::new()
+    } else {
+        state.storage.store.list_session_values().await?
+    };
     let whitelist_targets = state
         .storage
         .store
@@ -1645,27 +1712,28 @@ async fn compile_reverse_proxy_trusted_ips(state: &AppState) -> anyhow::Result<V
 
     let mut source_map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut session_linked_auto_whitelist_final_ip_by_record_id = BTreeMap::<String, String>::new();
+    if mobility_enabled {
+        let window = crate::auth_mobility::active_window_seconds(&config);
+        for (id, session, ip) in state
+            .storage
+            .store
+            .active_session_ip_snapshot(window)
+            .await?
+        {
+            if !crate::auth::routes::login_session_has_expired(&session) {
+                add_ip_source(&mut source_map, &session.ip, format!("session:{id}"));
+                if !ip.is_empty() {
+                    add_ip_source(&mut source_map, &ip, format!("session:{id}"));
+                }
+            }
+        }
+    }
     for (session_id, data) in sessions {
         let parsed_session = serde_json::from_value::<LoginSession>(data.clone()).ok();
         if parsed_session
             .as_ref()
             .is_some_and(crate::auth::routes::login_session_has_expired)
         {
-            continue;
-        }
-        if mobility_enabled {
-            if let Some(session) = parsed_session.as_ref() {
-                add_ip_source(
-                    &mut source_map,
-                    &session.ip,
-                    format!("session:{session_id}"),
-                );
-                for ip in auth_mobility::effective_session_ips(state, &session_id, session, &config)
-                    .await?
-                {
-                    add_ip_source(&mut source_map, &ip, format!("session:{session_id}"));
-                }
-            }
             continue;
         }
         let ip = parsed_session

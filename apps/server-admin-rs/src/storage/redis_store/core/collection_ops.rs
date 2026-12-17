@@ -209,7 +209,6 @@ impl Store {
         self.typed.typed_fnos_share.rebuild_from_legacy().await?;
         self.typed.typed_hmac_nonce.rebuild_from_legacy().await?;
         self.typed.typed_login_backoff.rebuild_from_legacy().await?;
-        self.typed.typed_mobility.rebuild_from_legacy().await?;
         self.typed
             .typed_notification_runtime
             .rebuild_from_legacy()

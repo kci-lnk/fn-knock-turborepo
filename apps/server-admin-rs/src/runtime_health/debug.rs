@@ -214,8 +214,19 @@ impl DebugController {
     }
 
     fn start(&self, state: &AppState) {
+        self.start_capture(state, "manual_diagnostic");
+    }
+
+    fn start_capture(&self, state: &AppState, reason: &'static str) {
         let recorder = state.storage.store.diagnostics();
         let mut debug = self.lock();
+        if reason == "auth_handler_timeout"
+            && debug
+                .started
+                .is_some_and(|start| start.elapsed() < Duration::from_secs(900))
+        {
+            return;
+        }
         if debug.status == CaptureStatus::Running || state.shutdown.is_cancelled() {
             return;
         }
@@ -252,7 +263,7 @@ impl DebugController {
             "INFO",
             "management",
             "debug_capture_started",
-            "manual_diagnostic",
+            reason,
             Map::new(),
         );
     }
@@ -638,4 +649,12 @@ mod tests {
         assert!(controller.report(&state).capture.samples.is_empty());
         cleanup(&state).await;
     }
+}
+
+pub(crate) fn capture_auth_pressure(state: &AppState) {
+    state
+        .runtime_health
+        .inner
+        .debug
+        .start_capture(state, "auth_handler_timeout");
 }

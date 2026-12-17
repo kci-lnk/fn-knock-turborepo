@@ -511,3 +511,70 @@ async fn scanner_authorization_expiry_is_checked_after_reader_admission() {
             .unwrap()
     );
 }
+
+#[tokio::test]
+async fn public_provider_metadata_skips_stale_members_without_repairing_on_the_writer() {
+    const INDEX: &str = "fn_knock:oidc:providers:index";
+    const PREFIX: &str = "fn_knock:oidc:providers:data:";
+    let (_dir, store) = open_test_store().await;
+    let db = open_fixture_connection(store.path());
+    db.execute("INSERT INTO kv_keys VALUES (?1,'zset',NULL)", [INDEX])
+        .unwrap();
+    for (id, score) in [
+        ("a", 1),
+        ("b", 2),
+        ("c", 2),
+        ("expired", 3),
+        ("missing", 4),
+        ("invalid", 5),
+    ] {
+        db.execute(
+            "INSERT INTO kv_zset VALUES (?1,?2,?3)",
+            tokio_rusqlite::rusqlite::params![INDEX, id, score],
+        )
+        .unwrap();
+        if id != "missing" {
+            let key = format!("{PREFIX}{id}");
+            db.execute(
+                "INSERT INTO kv_keys VALUES (?1,'string',?2)",
+                tokio_rusqlite::rusqlite::params![key, (id == "expired").then_some(1)],
+            )
+            .unwrap();
+            let raw = if id == "invalid" {
+                "oops".to_owned()
+            } else {
+                json!({"id":id}).to_string()
+            };
+            db.execute("INSERT INTO kv_strings VALUES (?1,?2)", [key, raw])
+                .unwrap();
+        }
+    }
+    let (release, blocker) = block_primary_executor(&store).await;
+    let result = tokio::time::timeout(
+        Duration::from_secs(1),
+        store.auth_provider_documents(INDEX, PREFIX),
+    )
+    .await;
+    release.send(()).unwrap();
+    blocker.await.unwrap();
+    assert_eq!(
+        result.unwrap().unwrap(),
+        vec![json!({"id":"c"}), json!({"id":"b"}), json!({"id":"a"})]
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM kv_zset WHERE key=?1", [INDEX], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap(),
+        6
+    );
+    db.execute("UPDATE kv_keys SET expires_at_ms=1 WHERE key=?1", [INDEX])
+        .unwrap();
+    assert!(
+        store
+            .auth_provider_documents(INDEX, PREFIX)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

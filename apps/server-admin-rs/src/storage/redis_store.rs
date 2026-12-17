@@ -28,7 +28,6 @@ use crate::storage::typed_fnos_share::TypedFnosShareRepository;
 use crate::storage::typed_hmac_nonce::TypedHmacNonceRepository;
 use crate::storage::typed_identity_runtime::TypedIdentityRuntimeRepository;
 use crate::storage::typed_login_backoff::TypedLoginBackoffRepository;
-use crate::storage::typed_mobility::TypedMobilityRepository;
 use crate::storage::typed_notification_runtime::TypedNotificationRuntimeRepository;
 use crate::storage::typed_notifications::TypedNotificationRepository;
 use crate::storage::typed_passkey_runtime::TypedPasskeyRuntimeRepository;

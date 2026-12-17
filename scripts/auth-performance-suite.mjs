@@ -22,6 +22,17 @@ const safeName = (value) => assert.match(value, /^[a-zA-Z0-9_-]+$/);
 export function buildSuite(config, options) {
   const mode = options.mode ?? "paired";
   assert.ok(
+    mode === "soak" ||
+      ["seconds", "warmup", "bursts"].every(
+        (key) => options[key] === undefined,
+      ),
+    "custom timing requires soak mode",
+  );
+  assert.ok(
+    ["0", "1"].includes(options.bursts ?? "0"),
+    "expected bursts=0 or 1",
+  );
+  assert.ok(
     ["paired", "soak", "profile", "recovery"].includes(mode),
     "unknown suite mode",
   );
@@ -78,6 +89,7 @@ export function buildSuite(config, options) {
     "--clients": bounded("clients", 2, 1, 32),
     "--accounts": bounded("accounts", 1, 1, 1000),
     "--sessions": bounded("sessions", 64, 1, 10000),
+    "--noise-keys": bounded("noise-keys", 0, 0, 100000),
     "--grants": bounded("grants", 2, 1, 10000),
     "--cache-ttl": bounded("cache-ttl", 0, 0, 1),
     "--renewals": bounded("renewals", 64, 1, 100000),
@@ -116,7 +128,18 @@ export function buildSuite(config, options) {
                       ? "30"
                       : "3",
             };
-            if (mode === "soak") args["--roles"] = "candidate";
+            if (mode === "soak") {
+              args["--roles"] = "candidate";
+              args["--seconds"] = bounded("seconds", 1800, 60, 7200);
+              args["--warmup"] = bounded("warmup", 20, 1, 600);
+              if (options.bursts === "1") {
+                assert.ok(
+                  concurrency === 32 && route.startsWith("session_"),
+                  "burst exercises require 32 concurrent session requests",
+                );
+                args["--bursts"] = "1";
+              }
+            }
             if (mode === "profile")
               Object.assign(args, { "--profile": "1", "--profile-idle": "5" });
             if (mode === "recovery") args["--recovery-probe"] = "1";
@@ -167,6 +190,10 @@ function parseOptions(args) {
     "clients",
     "accounts",
     "sessions",
+    "noise-keys",
+    "seconds",
+    "warmup",
+    "bursts",
     "grants",
     "cache-ttl",
     "renewals",

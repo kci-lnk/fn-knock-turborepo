@@ -92,10 +92,7 @@ pub(super) fn execute_command_tx(
             ensure_key_tx(tx, &key, "hash", None)?;
             for pair in args[1..].chunks(2) {
                 if pair.len() == 2 {
-                    tx.execute(
-                        "INSERT OR REPLACE INTO kv_hash(key, field, value) VALUES (?1, ?2, ?3)",
-                        params![key, pair[0], pair[1]],
-                    )?;
+                    write_hash_field(tx, &key, &pair[0], &pair[1])?;
                 }
             }
             Ok(CmdOutput::Nil)
@@ -105,7 +102,10 @@ pub(super) fn execute_command_tx(
             purge_expired_tx(tx, key)?;
             for field in &args[1..] {
                 tx.execute(
-                    "DELETE FROM kv_hash WHERE key = ?1 AND field = ?2",
+                    &format!(
+                        "DELETE FROM {} WHERE key = ?1 AND field = ?2",
+                        hash_table(key)
+                    ),
                     params![key, field],
                 )?;
             }
@@ -119,7 +119,7 @@ pub(super) fn execute_command_tx(
             for field in &args[1..] {
                 values.push(
                     tx.query_row(
-                        "SELECT value FROM kv_hash WHERE key = ?1 AND field = ?2",
+                        "SELECT value FROM runtime_hash WHERE key = ?1 AND field = ?2",
                         params![key, field],
                         |row| row.get::<_, String>(0),
                     )
@@ -135,7 +135,7 @@ pub(super) fn execute_command_tx(
             ensure_key_tx(tx, &key, "hash", None)?;
             let current = tx
                 .query_row(
-                    "SELECT value FROM kv_hash WHERE key = ?1 AND field = ?2",
+                    "SELECT value FROM runtime_hash WHERE key = ?1 AND field = ?2",
                     params![key, field],
                     |row| row.get::<_, String>(0),
                 )
@@ -143,10 +143,7 @@ pub(super) fn execute_command_tx(
                 .and_then(|value| value.parse::<i64>().ok())
                 .unwrap_or(0);
             let next = current + delta;
-            tx.execute(
-                "INSERT OR REPLACE INTO kv_hash(key, field, value) VALUES (?1, ?2, ?3)",
-                params![key, field, next.to_string()],
-            )?;
+            write_hash_field(tx, &key, &field, &next.to_string())?;
             Ok(CmdOutput::Int(next))
         }
         "SADD" => {

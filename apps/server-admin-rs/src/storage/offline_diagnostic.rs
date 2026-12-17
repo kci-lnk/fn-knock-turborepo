@@ -12,7 +12,6 @@ const MIGRATION_TABLES: &[&str] = &[
     "typed_hmac_nonce_schema_migrations",
     "typed_identity_runtime_schema_migrations",
     "typed_login_backoff_schema_migrations",
-    "typed_mobility_schema_migrations",
     "typed_notification_runtime_schema_migrations",
     "typed_notification_schema_migrations",
     "typed_passkey_runtime_schema_migrations",
@@ -28,7 +27,7 @@ const MIGRATION_TABLES: &[&str] = &[
 const MIGRATION_NAMES: &[&str] = &[
     "redis_compatible_keyspace",
     "redis_compatible_stream_metadata",
-    "typed_auth_mobility_aggregates",
+    "indexed_auth_sessions",
     "typed_config_document",
     "typed_docker_admin_security_state",
     "typed_fnos_share_runtime",

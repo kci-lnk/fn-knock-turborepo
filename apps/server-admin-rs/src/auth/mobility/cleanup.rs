@@ -39,6 +39,21 @@ pub async fn revoke_login_session(
         None
     };
 
+    if let Err(error) = destroy_session_state(state, session_id).await {
+        tracing::warn!(%error, %session_id, %logout_source, "failed to destroy auth session state");
+        complete = false;
+    }
+    if let Err(error) =
+        revoke_custom_post_login_ip_grant(state, session.as_ref(), config, fallback_ip).await
+    {
+        tracing::warn!(%error, %session_id, %logout_source, "failed to revoke custom post-login IP grant");
+        complete = false;
+    }
+    if let Err(error) = whitelist::sync_reverse_proxy_trusted_ips_required(state).await {
+        tracing::warn!(%error, %session_id, %logout_source, "failed to confirm gateway trust revocation");
+        complete = false;
+    }
+
     if let Some(session) = session.as_ref()
         && let Err(error) = system_events::publish_auth_logout_event(
             state,
@@ -59,21 +74,6 @@ pub async fn revoke_login_session(
         .await
     {
         tracing::warn!(%error, %session_id, %logout_source, "failed to publish auth logout event");
-    }
-
-    if let Err(error) = destroy_session(state, session_id).await {
-        tracing::warn!(%error, %session_id, %logout_source, "failed to destroy auth session state");
-        complete = false;
-    }
-    if let Err(error) =
-        revoke_custom_post_login_ip_grant(state, session.as_ref(), config, fallback_ip).await
-    {
-        tracing::warn!(%error, %session_id, %logout_source, "failed to revoke custom post-login IP grant");
-        complete = false;
-    }
-    if let Err(error) = whitelist::sync_reverse_proxy_trusted_ips_required(state).await {
-        tracing::warn!(%error, %session_id, %logout_source, "failed to confirm gateway trust revocation");
-        complete = false;
     }
 
     LoginSessionRevocationOutcome { complete }
@@ -180,37 +180,18 @@ pub async fn destroy_session(state: &AppState, session_id: &str) -> anyhow::Resu
     result
 }
 
-async fn destroy_session_state(state: &AppState, session_id: &str) -> anyhow::Result<()> {
-    let lease = loop {
-        if let Some(lease) = acquire_auth_mobility_session_mutation_lease(state, session_id).await?
-        {
-            break lease;
-        }
-        tracing::warn!(%session_id, "still waiting for auth mobility mutation lock during revocation");
-    };
-    let result = async {
-        // The mutation lease excludes mobility writers. Remove external grants
-        // first, then atomically remove the authoritative session together with
-        // every mobility index owned by it. A failed storage transaction leaves
-        // the complete internal aggregate discoverable for a retry.
-        let whitelist_ids = state
-            .storage
-            .store
-            .list_auth_mobility_session_whitelist_ids(session_id)
-            .await?;
-        whitelist::remove_whitelist_records_without_runtime_sync(state, &whitelist_ids).await?;
-        state
-            .storage
-            .store
-            .destroy_auth_mobility_session(session_id)
-            .await?;
-        Ok(())
-    }
-    .await;
-    if let Err(error) = lease.release().await {
-        tracing::warn!(%error, %session_id, "failed to release auth mobility session mutation lock after revocation");
-    }
-    result
+pub(super) async fn destroy_session_state(
+    state: &AppState,
+    session_id: &str,
+) -> anyhow::Result<()> {
+    // Revocation goes straight to the writer. Delayed touches and binding
+    // updates must observe missing authority, even if they still own a gate.
+    state
+        .storage
+        .store
+        .destroy_auth_mobility_session(session_id)
+        .await?;
+    Ok(())
 }
 
 pub async fn clear_auto_ip_grants_for_totp_credential(

@@ -13,6 +13,11 @@ pub(super) fn renew_session_json_cas_tx(
         return Ok(CmdOutput::Int(0));
     }
     let now = now_ms();
+    if let Some(deadline) = argv.get(5)
+        && now >= parse_i64(deadline)?
+    {
+        return Err(storage_error("session renewal elapsed before write"));
+    }
     let current_expiry = parse_i64(arg(argv, 2)?)?;
     let next_expiry = parse_i64(arg(argv, 3)?)?;
     if current_expiry <= now || next_expiry < current_expiry {
@@ -20,10 +25,7 @@ pub(super) fn renew_session_json_cas_tx(
     }
     if next_expiry == current_expiry {
         // A browser-cookie refresh must preserve the session and index TTLs.
-        tx.execute(
-            "UPDATE kv_strings SET value = ?2 WHERE key = ?1",
-            params![key, arg(argv, 1)?],
-        )?;
+        write_runtime_string(tx, key, arg(argv, 1)?, true)?;
         return Ok(CmdOutput::Int(1));
     }
     set_string_tx(tx, key, arg(argv, 1)?, Some(next_expiry))?;
@@ -48,6 +50,11 @@ pub(super) fn renew_session_json_cas_tx(
              WHERE key = ?1 AND expires_at_ms > ?3 AND expires_at_ms < ?2",
             params![dependent_key, next_expiry, now],
         )?;
+    }
+    if let Some(deadline) = argv.get(5)
+        && now_ms() >= parse_i64(deadline)?
+    {
+        return Err(storage_error("session renewal elapsed before commit"));
     }
     Ok(CmdOutput::Int(1))
 }

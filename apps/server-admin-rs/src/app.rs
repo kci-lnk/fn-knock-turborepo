@@ -58,6 +58,18 @@ pub async fn run() -> anyhow::Result<()> {
 
     if let Some(command) = env::args().nth(1) {
         match command.as_str() {
+            "export-v2-database" => {
+                let args = env::args_os()
+                    .skip(2)
+                    .map(PathBuf::from)
+                    .collect::<Vec<_>>();
+                let [source, destination] = args.as_slice() else {
+                    anyhow::bail!("expected source and new destination paths")
+                };
+                anyhow::ensure!(source.is_file(), "expected existing SQLite source");
+                let _lock = publisher_lock(source)?;
+                return crate::storage::redis_compat::export_v2_database(source, destination);
+            }
             "reset-panel-password" | "reset-admin-panel-password" => {
                 if let Err(error) = reset_panel_password_command().await {
                     let locale =
@@ -103,11 +115,35 @@ pub(crate) fn init_tracing() {
             .try_init();
 }
 
+fn publisher_lock(path: &std::path::Path) -> anyhow::Result<std::fs::File> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let canonical = if path.exists() {
+        path.canonicalize()?
+    } else {
+        path.to_owned()
+    };
+    let mut name = canonical.into_os_string();
+    name.push(".publisher.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(name)?;
+    file.try_lock().map_err(|error| {
+        anyhow::anyhow!("could not acquire exclusive auth publisher lock: {error}")
+    })?;
+    Ok(file)
+}
+
 pub(crate) async fn run_with_settings(
     mut settings: Settings,
     shutdown: CancellationToken,
     ready: Option<oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
+    let _publisher_lock = publisher_lock(&settings.sqlite_path)?;
     install_panic_hook(&settings.data_dir);
     let readiness_marker = env::var_os("FN_KNOCK_READY_FILE").map(PathBuf::from);
     if let Some(path) = &readiness_marker {

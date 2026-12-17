@@ -146,7 +146,6 @@ impl Store {
         self.rebuild_typed_system_events_from_legacy().await?;
         self.typed.typed_fnos_share.rebuild_from_legacy().await?;
         self.typed.typed_hmac_nonce.rebuild_from_legacy().await?;
-        self.typed.typed_mobility.rebuild_from_legacy().await?;
         self.typed
             .typed_notification_runtime
             .rebuild_from_legacy()
@@ -215,7 +214,6 @@ impl Store {
             self.rebuild_typed_system_events_from_legacy().await?;
             self.typed.typed_fnos_share.rebuild_from_legacy().await?;
             self.typed.typed_hmac_nonce.rebuild_from_legacy().await?;
-            self.typed.typed_mobility.rebuild_from_legacy().await?;
             self.typed
                 .typed_notification_runtime
                 .rebuild_from_legacy()

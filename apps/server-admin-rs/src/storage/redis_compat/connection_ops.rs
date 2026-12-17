@@ -32,7 +32,7 @@ impl ConnectionManager {
                     return Ok(None);
                 }
                 conn.query_row(
-                    "SELECT value FROM kv_strings WHERE key = ?1",
+                    "SELECT value FROM runtime_strings WHERE key = ?1",
                     params![key],
                     |row| row.get::<_, String>(0),
                 )
@@ -147,7 +147,7 @@ impl ConnectionManager {
                     return Ok(None);
                 }
                 conn.query_row(
-                    "SELECT value FROM kv_hash WHERE key = ?1 AND field = ?2",
+                    "SELECT value FROM runtime_hash WHERE key = ?1 AND field = ?2",
                     params![key, field],
                     |row| row.get::<_, String>(0),
                 )
@@ -168,8 +168,8 @@ impl ConnectionManager {
             if key_kind(conn, &key)? != Some("hash".to_string()) {
                 return Ok(HashMap::new());
             }
-            let mut stmt =
-                conn.prepare("SELECT field, value FROM kv_hash WHERE key = ?1 ORDER BY field")?;
+            let mut stmt = conn
+                .prepare("SELECT field, value FROM runtime_hash WHERE key = ?1 ORDER BY field")?;
             let rows = stmt.query_map(params![key], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?;
@@ -188,7 +188,7 @@ impl ConnectionManager {
             }
             query_strings(
                 conn,
-                "SELECT value FROM kv_hash WHERE key = ?1 ORDER BY field",
+                "SELECT value FROM runtime_hash WHERE key = ?1 ORDER BY field",
                 &[&key],
             )
         })
@@ -208,10 +208,7 @@ impl ConnectionManager {
             let tx = immediate_transaction(conn)?;
             let sync_mobility = TypedMobilitySyncScope::from_key(&key);
             ensure_key_tx(&tx, &key, "hash", None)?;
-            tx.execute(
-                "INSERT OR REPLACE INTO kv_hash(key, field, value) VALUES (?1, ?2, ?3)",
-                params![key, field, value],
-            )?;
+            write_hash_field(&tx, &key, &field, &value)?;
             sync_typed_mobility_tx(&tx, sync_mobility)?;
             tx.commit()?;
             Ok(())
@@ -233,7 +230,10 @@ impl ConnectionManager {
             purge_expired_tx(&tx, &key)?;
             for field in fields {
                 tx.execute(
-                    "DELETE FROM kv_hash WHERE key = ?1 AND field = ?2",
+                    &format!(
+                        "DELETE FROM {} WHERE key = ?1 AND field = ?2",
+                        hash_table(&key)
+                    ),
                     params![key, field],
                 )?;
             }
@@ -590,7 +590,7 @@ impl ConnectionManager {
                     "string" => string_get_tx(&tx, &key)?.map(Value::String),
                     "hash" => {
                         let mut stmt = tx.prepare(
-                            "SELECT field, value FROM kv_hash WHERE key = ?1 ORDER BY field ASC",
+                            "SELECT field, value FROM runtime_hash WHERE key = ?1 ORDER BY field ASC",
                         )?;
                         let rows = stmt.query_map(params![key], |row| {
                             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))

@@ -66,10 +66,53 @@ pub(super) fn run_schema_migration(
     }
 
     if migration.destructive {
+        if migration.version == 3 {
+            verify_sqlite_integrity(conn)?;
+            tracing::info!("starting indexed authentication storage migration");
+        }
         create_migration_backup(conn, path, migration)?;
     }
     let tx = immediate_transaction(conn)?;
+    let before = if migration.version == 3 {
+        Some(tx.query_row("SELECT (SELECT count(*) FROM kv_strings WHERE key GLOB 'fn_knock:session:*'),
+          (SELECT count(*) FROM kv_strings WHERE key GLOB 'fn_knock:auth_mobility:binding:*'),
+          (SELECT count(*) FROM kv_hash WHERE key GLOB 'fn_knock:auth_mobility:active_ip_details:*')",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?)))?)
+    } else {
+        None
+    };
     tx.execute_batch(migration.sql)?;
+    if let Some(expected) = before {
+        let after=tx.query_row("SELECT (SELECT count(*) FROM auth_sessions),(SELECT count(*) FROM auth_bindings),(SELECT count(*) FROM auth_session_ips)",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?)))?;
+        if after != expected {
+            return Err(crate::storage::migration_error(
+                "auth migration row count mismatch",
+            ));
+        }
+        tracing::info!(
+            sessions = after.0,
+            bindings = after.1,
+            active_ips = after.2,
+            "verifying migrated auth indexes"
+        );
+        // Decode with the same last-field-wins and IPv6 rules used by live requests.
+        for table in ["auth_sessions", "auth_session_ips"] {
+            let mut query =
+                tx.prepare(&format!("SELECT rowid,value FROM {table} ORDER BY rowid"))?;
+            let mut rows = query.query([])?;
+            let mut update = tx.prepare(&format!("UPDATE {table} SET ip=?2 WHERE rowid=?1"))?;
+            while let Some(row) = rows.next()? {
+                update.execute(params![
+                    row.get::<_, i64>(0)?,
+                    auth_index_ip(&row.get::<_, String>(1)?)
+                ])?;
+            }
+        }
+        if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
+            return Err(crate::storage::migration_error(
+                "invalid references during session migration",
+            ));
+        }
+    }
     tx.execute(
         "INSERT INTO schema_migrations(version, name, checksum, applied_at_ms)
          VALUES (?1, ?2, ?3, ?4)",

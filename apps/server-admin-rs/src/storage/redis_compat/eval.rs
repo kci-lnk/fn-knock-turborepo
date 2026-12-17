@@ -81,7 +81,8 @@ pub(super) fn eval_command_tx(
         )?
         .max(1);
 
-        if script.contains("fn-knock:eval:renew-expiring-string-with-zset-limit:v1") {
+        let renewing = script.contains("fn-knock:eval:renew-expiring-string-with-zset-limit:v1");
+        if renewing {
             let expected = argv
                 .get(5)
                 .ok_or_else(|| storage_error("grant renewal EVAL expected value missing"))?;
@@ -97,21 +98,24 @@ pub(super) fn eval_command_tx(
             ScoreBound::inclusive(f64::NEG_INFINITY),
             ScoreBound::inclusive(now_score as f64),
         )?;
-        let tracked = count_rows_tx(
-            tx,
-            "SELECT COUNT(*) FROM kv_zset WHERE key = ?1 AND member = ?2",
-            &[index_key, data_key],
-        )? > 0;
-        let existing = string_get_tx(tx, data_key)?.is_some();
-        let active = count_rows_tx(
-            tx,
-            "SELECT COUNT(*) FROM kv_zset WHERE key = ?1",
-            &[index_key],
-        )?;
-        if !tracked && !existing && active >= limit {
-            return Ok(CmdOutput::Int(0));
+        // An exact match above proves this is an existing member's
+        // credential. Only new issuance needs the host capacity check.
+        if !renewing {
+            let tracked = count_rows_tx(
+                tx,
+                "SELECT COUNT(*) FROM kv_zset WHERE key = ?1 AND member = ?2",
+                &[index_key, data_key],
+            )? > 0;
+            let existing = string_get_tx(tx, data_key)?.is_some();
+            let active = count_rows_tx(
+                tx,
+                "SELECT COUNT(*) FROM kv_zset WHERE key = ?1",
+                &[index_key],
+            )?;
+            if !tracked && !existing && active >= limit {
+                return Ok(CmdOutput::Int(0));
+            }
         }
-
         set_string_tx(
             tx,
             data_key,
@@ -123,6 +127,15 @@ pub(super) fn eval_command_tx(
             "INSERT OR REPLACE INTO kv_zset(key, member, score) VALUES (?1, ?2, ?3)",
             params![index_key, data_key, expires_at_score],
         )?;
+        if renewing {
+            crate::storage::typed_subdomain_grant::sync_renewed_grant_tx(
+                tx,
+                data_key,
+                index_key,
+                now_score,
+                expires_at_score,
+            )?;
+        }
         return Ok(CmdOutput::Int(1));
     }
 
@@ -328,10 +341,7 @@ pub(super) fn eval_command_tx(
         if current_raw != *expected_raw {
             return Ok(CmdOutput::Int(0));
         }
-        let changed = tx.execute(
-            "UPDATE kv_strings SET value = ?2 WHERE key = ?1",
-            params![key, next_raw],
-        )?;
+        let changed = write_runtime_string(tx, key, next_raw, true)?;
         if changed == 0 {
             return Ok(CmdOutput::Int(-1));
         }
@@ -532,7 +542,14 @@ pub(super) fn eval_command_tx(
         }
         for record_id in &snapshot.whitelist_ids {
             let owner_key = format!("{owner_prefix}{record_id}:session");
-            if string_get_tx(tx, &owner_key)?.as_deref() == Some(session_id.as_str()) {
+            let owner = string_get_tx(tx, &owner_key)?;
+            if owner.as_deref().is_some_and(|owner| owner != session_id) {
+                continue;
+            }
+            if destroys_session_authority {
+                revoke_auto_record(tx, record_id)?;
+            }
+            if owner.is_some() {
                 delete_key_tx(tx, &owner_key)?;
             }
         }
@@ -675,10 +692,7 @@ pub(super) fn eval_command_tx(
         let binding = argv
             .first()
             .ok_or_else(|| storage_error("binding keep-TTL EVAL value missing"))?;
-        let changed = tx.execute(
-            "UPDATE kv_strings SET value = ?2 WHERE key = ?1",
-            params![binding_key, binding],
-        )?;
+        let changed = write_runtime_string(tx, binding_key, binding, true)?;
         return Ok(CmdOutput::Int((changed > 0) as i64));
     }
 
@@ -709,10 +723,7 @@ pub(super) fn eval_command_tx(
         let binding = argv
             .first()
             .ok_or_else(|| storage_error("binding update EVAL value missing"))?;
-        let changed = tx.execute(
-            "UPDATE kv_strings SET value = ?2 WHERE key = ?1",
-            params![binding_key, binding],
-        )?;
+        let changed = write_runtime_string(tx, binding_key, binding, true)?;
         if changed > 0 {
             execute_command_tx(
                 tx,
@@ -994,4 +1005,39 @@ pub(super) fn eval_command_tx(
     }
 
     Err(storage_error("unsupported Redis-compatible EVAL script"))
+}
+
+/// Only session-owned automatic IP grants can be removed here. All indexes
+/// and the whitelist document are part of the same transaction as logout.
+fn revoke_auto_record(tx: &rusqlite::Transaction<'_>, id: &str) -> RedisResult<()> {
+    let raw: Option<String> = tx
+        .query_row(
+            "SELECT value FROM kv_hash WHERE key='fn_knock:whitelist:records' AND field=?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(raw) = raw else { return Ok(()) };
+    let record: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|_| storage_error("invalid linked whitelist record"))?;
+    if record["source"] != "auto" {
+        return Ok(());
+    }
+    let ip = record["ip"]
+        .as_str()
+        .ok_or_else(|| storage_error("missing automatic grant address"))?;
+    let key = format!("fn_knock:whitelist:ip_records:{ip}");
+    tx.execute("DELETE FROM kv_hash WHERE key IN ('fn_knock:whitelist:records','fn_knock:whitelist:deleted') AND field=?1",[id])?;
+    tx.execute("DELETE FROM kv_zset WHERE key IN ('fn_knock:whitelist:record_order','fn_knock:whitelist:expiry') AND member=?1",[id])?;
+    tx.execute(
+        "DELETE FROM kv_set WHERE key=?1 AND member=?2",
+        params![key, id],
+    )?;
+    tx.execute("DELETE FROM kv_set WHERE key='fn_knock:whitelist:ips' AND member=?1 AND NOT EXISTS (SELECT 1 FROM kv_set WHERE key=?2)",params![ip,key])?;
+    tx.execute(
+        "DELETE FROM whitelist_documents WHERE kind='record' AND id=?1",
+        [id],
+    )?;
+    delete_collection_key_if_empty_tx(tx, &key, "set")?;
+    Ok(())
 }

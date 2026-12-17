@@ -246,6 +246,7 @@ async function startWorkers(options, scenario, ownedWorkers) {
         workerData: {
           concurrency,
           scenario,
+          sessions: options.sessions,
           renewals: options.renewals,
           workerIndex: index,
           workerCount: Math.min(options.clients, options.concurrency),
@@ -563,6 +564,8 @@ async function trial(
           scenario,
           "--sessions",
           String(options.sessions),
+          "--noise-keys",
+          String(options.noiseKeys),
           "--renewals",
           String(options.renewals),
           "--cache-ttl",
@@ -743,6 +746,35 @@ async function trial(
       true,
     );
     Object.assign(row, load);
+    if (options.bursts) {
+      row.bursts = [];
+      const burstWorkers = await startWorkers(
+        { ...options, concurrency: 128 },
+        scenario,
+        workers,
+      );
+      for (let round = 0; round < 3; round++) {
+        const burst = await runPhase(
+          burstWorkers,
+          processes,
+          { ...phaseOptions, seconds: 30 },
+          "burst",
+          true,
+        );
+        const recovery = await runPhase(
+          benchmarkWorkers,
+          processes,
+          { ...phaseOptions, seconds: 300 },
+          "recovery",
+          true,
+        );
+        row.bursts.push({ burst, recovery });
+        await writeFile(
+          path.join(directory, `round-${round + 1}.json`),
+          JSON.stringify({ burst, recovery }),
+        );
+      }
+    }
     if (options.profile) {
       assert.equal(
         row.profile_capture.capture.status,
@@ -774,6 +806,11 @@ async function trial(
     row.validation = {
       passed:
         load.measurement.failures === 0 &&
+        (row.bursts ?? []).every(
+          ({ recovery }) =>
+            recovery.measurement.failures === 0 &&
+            Object.values(recovery.quality).every(Boolean),
+        ) &&
         load.quality.sampling_ok &&
         load.quality.health_ok &&
         load.quality.client_ok &&
@@ -836,7 +873,7 @@ function parseArgs(args) {
   }
   assert.ok(
     values.config && values.out,
-    "usage: node scripts/auth-performance.mjs --config variants.json --out NEW_DIRECTORY [--routes bootstrap,session_hit --pairs 6 --warmup 20 --seconds 60 --concurrency 16 --clients 2 --cache-ttl 1 --sessions 64 --renewals 4096]",
+    "usage: node scripts/auth-performance.mjs --config variants.json --out NEW_DIRECTORY [--routes bootstrap,session_hit --pairs 6 --warmup 20 --seconds 60 --concurrency 16 --clients 2 --cache-ttl 1 --sessions 64 --noise-keys 0 --renewals 4096]",
   );
   const options = {
     config: path.resolve(values.config),
@@ -848,6 +885,7 @@ function parseArgs(args) {
     concurrency: Number(values.concurrency ?? 16),
     clients: Number(values.clients ?? 2),
     sessions: Number(values.sessions ?? 64),
+    noiseKeys: Number(values["noise-keys"] ?? 0),
     grants: Number(values.grants ?? 2),
     accounts: Number(values.accounts ?? 1),
     credentialKind: values["credential-kind"] ?? "totp",
@@ -857,6 +895,7 @@ function parseArgs(args) {
     selected: values.candidates?.split(","),
     profile: values.profile === "1",
     recoveryProbe: values["recovery-probe"] === "1",
+    bursts: values.bursts === "1",
     profileIdle: Number(values["profile-idle"] ?? 5),
     roles: (values.roles ?? "baseline,candidate").split(","),
   };
@@ -884,11 +923,18 @@ function parseArgs(args) {
   assert.ok(
     options.concurrency <= 1024 &&
       options.clients <= 32 &&
-      options.seconds <= 1800 &&
+      (options.seconds <= 1800 ||
+        (options.seconds <= 7200 &&
+          options.roles.length === 1 &&
+          options.routes.length === 1 &&
+          !options.bursts)) &&
       options.pairs <= 30 &&
       options.accounts <= 1000 &&
       options.grants <= 10000 &&
       options.sessions <= 10000 &&
+      Number.isInteger(options.noiseKeys) &&
+      options.noiseKeys >= 0 &&
+      options.noiseKeys <= 100000 &&
       [0, 1].includes(options.cacheTtl),
     "parameter exceeds bounded experiment limits",
   );
@@ -923,6 +969,14 @@ function parseArgs(args) {
   );
   options.routes.forEach((name) =>
     assert.ok(scenarios.includes(name), `unknown scenario ${name}`),
+  );
+  assert.ok(
+    !options.bursts ||
+      (options.roles.length === 1 &&
+        options.concurrency === 32 &&
+        options.routes.length === 1 &&
+        options.routes[0].startsWith("session_")),
+    "burst exercise requires one role, one session route and concurrency 32",
   );
   return options;
 }

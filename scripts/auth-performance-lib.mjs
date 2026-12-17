@@ -5,6 +5,10 @@ export const scenarios = [
   "challenge",
   "session_api",
   "session_hit",
+  "session_touch",
+  "session_spread",
+  "session_mixed",
+  "session_roam",
   "session_miss",
   "grant_hit",
   "grant_miss",
@@ -23,8 +27,18 @@ export function benchmarkEnvironment(inherited, variant = {}) {
   return env;
 }
 
-export function requestSpec(scenario, index = 0, phase = "load") {
+export function requestSpec(scenario, index = 0, phase = "load", sessions = 1) {
   assert.ok(scenarios.includes(scenario), `unknown scenario ${scenario}`);
+  if (scenario === "session_spread" || scenario === "session_mixed") {
+    // An odd cycle keeps the mix independent of power-of-two seed sizes.
+    const slot = scenario === "session_mixed" ? index % 11 : 0;
+    if (slot === 10) return requestSpec("session_miss", index % 1024, phase);
+    if (slot === 9) return requestSpec("grant_hit");
+    const spec = requestSpec(slot === 8 ? "session_api" : "session_touch");
+    const id = slot === 7 ? 0 : index % sessions;
+    spec.headers.cookie = `x-go-reauth-proxy-session-id=authperf-session-${id}`;
+    return spec;
+  }
   const headers = {
     host: "protected.authperf.test",
     accept: "text/html",
@@ -119,6 +133,8 @@ export function percentileHistogram(counts, fraction) {
 export function mergeMeasurements(rows) {
   const histogram = new Array(60001).fill(0);
   const statuses = {};
+  const outcomes = {};
+  const windows = {};
   const anomalies = [];
   for (const row of rows) {
     row.histogram.forEach((value, index) => {
@@ -126,6 +142,14 @@ export function mergeMeasurements(rows) {
     });
     for (const [key, count] of Object.entries(row.statuses))
       statuses[key] = (statuses[key] ?? 0) + count;
+    for (const [key, count] of Object.entries(row.outcomes ?? {}))
+      outcomes[key] = (outcomes[key] ?? 0) + count;
+    for (const [offset, value] of Object.entries(row.windows ?? {})) {
+      const bucket = (windows[offset] ??= { failures: 0, histogram: {} });
+      bucket.failures += value.failures;
+      for (const [ms, count] of Object.entries(value.histogram))
+        bucket.histogram[ms] = (bucket.histogram[ms] ?? 0) + count;
+    }
     anomalies.push(...row.anomalies);
   }
   const elapsed = Math.max(...rows.map((row) => row.elapsed_ms));
@@ -143,6 +167,23 @@ export function mergeMeasurements(rows) {
     p99_ms: percentileHistogram(histogram, 0.99),
     latency_overflow: histogram[60000],
     statuses,
+    outcomes,
+    windows: Object.entries(windows).map(
+      ([offset, { failures, histogram }]) => {
+        const requests = Object.values(histogram).reduce((a, b) => a + b, 0);
+        let seen = 0;
+        // Integer millisecond keys iterate in ascending order.
+        const p99 = Object.keys(histogram).find(
+          (ms) => (seen += histogram[ms]) >= requests * 0.99,
+        );
+        return {
+          offset_seconds: Number(offset),
+          requests,
+          failures,
+          p99_ms: Number(p99),
+        };
+      },
+    ),
     anomalies: anomalies.slice(0, 20),
     client_event_loop_delay_max_ms: Math.max(
       ...rows.map((row) => row.event_loop_delay_max_ms),
@@ -165,6 +206,7 @@ export function comparisonKey(run) {
   const seed = run.seed ?? {};
   const scale = [
     ["sessions", seed.sessions],
+    ["noise", seed.noise_keys ?? 0],
     ["accounts", seed.accounts],
     ["grants", seed.ordinary_grants],
     ["total-grants", seed.total_grants],

@@ -18,9 +18,7 @@ impl CommandSpec {
 }
 
 pub(super) fn key_affects_typed_mobility(key: &str) -> bool {
-    key.starts_with("fn_knock:session:")
-        || key.starts_with("fn_knock:auth_mobility:")
-        || key.starts_with(crate::storage::typed_login_backoff::LOGIN_BACKOFF_PREFIX)
+    key.starts_with(crate::storage::typed_login_backoff::LOGIN_BACKOFF_PREFIX)
         || key.starts_with(crate::storage::typed_docker_admin::SESSION_PREFIX)
         || key.starts_with(crate::storage::typed_docker_admin::LOGIN_BACKOFF_PREFIX)
         || key.starts_with(crate::storage::typed_event_dedupe::DEDUPE_PREFIX)
@@ -103,7 +101,9 @@ pub(super) fn command_typed_mobility_scope(command: &CommandSpec) -> TypedMobili
     }
     if command.name == "EVAL"
         && command.args.first().is_some_and(|script| {
-            script.contains("fn-knock:eval:collect-mobility-session-whitelist:v1")
+            // Renewal synchronizes the affected member inside eval_command_tx.
+            script.contains("fn-knock:eval:renew-expiring-string-with-zset-limit:v1")
+                || script.contains("fn-knock:eval:collect-mobility-session-whitelist:v1")
         })
     {
         return TypedMobilitySyncScope::None;
@@ -233,31 +233,6 @@ pub(super) fn sync_typed_mobility_tx(
             }
             TypedMobilitySyncScope::All => {
                 crate::storage::typed_hmac_nonce::TypedHmacNonceRepository::rebuild_from_legacy_tx(
-                    tx,
-                )?;
-            }
-        }
-    }
-    if !matches!(scope, TypedMobilitySyncScope::None)
-        && tx.query_row(
-            "SELECT EXISTS(
-               SELECT 1 FROM sqlite_master
-               WHERE type = 'table' AND name = 'mobility_session_aggregates'
-             )",
-            [],
-            |row| row.get::<_, bool>(0),
-        )?
-    {
-        match &scope {
-            TypedMobilitySyncScope::None => {}
-            TypedMobilitySyncScope::Keys(keys) => {
-                crate::storage::typed_mobility::TypedMobilityRepository::reconcile_legacy_keys_tx(
-                    tx,
-                    &keys.iter().cloned().collect::<Vec<_>>(),
-                )?;
-            }
-            TypedMobilitySyncScope::All => {
-                crate::storage::typed_mobility::TypedMobilityRepository::rebuild_from_legacy_tx(
                     tx,
                 )?;
             }

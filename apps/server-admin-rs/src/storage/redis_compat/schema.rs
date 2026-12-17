@@ -130,4 +130,10 @@ pub(super) const SCHEMA_MIGRATIONS: &[SchemaMigration] = &[
         sql: REDIS_COMPATIBLE_STREAM_METADATA_SQL,
         destructive: true,
     },
+    SchemaMigration {
+        version: 3,
+        name: "indexed_auth_sessions",
+        sql: include_str!("auth_sessions.sql"),
+        destructive: true,
+    },
 ];

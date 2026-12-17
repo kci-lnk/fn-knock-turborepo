@@ -473,6 +473,7 @@ async fn serve_auth_bridge_stream(
                 let handler = diagnostics.scope(crate::auth::request_context::scope(
                     &state, handle_bridge_message(state.clone(), message),
                 ));
+                let handler = crate::auth::diagnostics::HANDLER_DEADLINE.scope(deadlines.handler,handler);
                 tokio::pin!(handler);
                 tokio::select! {
                     biased;
@@ -480,8 +481,18 @@ async fn serve_auth_bridge_stream(
                     _ = tokio::time::sleep_until(deadlines.handler) => {
                         // The borrowed handler is still alive here, so its
                         // innermost pending phase survives timeout cancellation.
+                        crate::runtime_health::debug::capture_auth_pressure(&state);
                         let mut fields = diagnostics.fields();
                         fields.insert("operation".into(), json!(kind.operation()));
+                        let mode=match kind {
+                            BridgeRequestKind::AuthorizeHttp{run_preflight:true,run_verify:true}=>"combined",
+                            BridgeRequestKind::AuthorizeHttp{run_preflight:true,..}|BridgeRequestKind::PreflightAuth=>"preflight",
+                            BridgeRequestKind::AuthorizeHttp{run_verify:true,..}|BridgeRequestKind::VerifyAuth=>"verify",
+                            BridgeRequestKind::VerifyStreamAuth=>"stream",
+                            _=>"inspect"
+                        };
+                        fields.insert("auth_mode".into(),json!(mode));
+                        fields.insert("capacity_wait_ms".into(),json!(capacity_wait.as_millis()));
                         fields.insert("duration_ms".into(), json!(request_started.elapsed().as_millis()));
                         fields.insert("max_in_flight".into(), json!(max_in_flight));
                         state.runtime_health.operational_log(
@@ -520,6 +531,7 @@ async fn serve_auth_bridge_stream(
 
 fn preflight_auth_unavailable_response() -> PreflightAuthResponse {
     PreflightAuthResponse {
+        cache_until_unix_ms: -1,
         deny: true,
         redirect_location: String::new(),
         access_denied_reason: "auth_service_unavailable".to_string(),
@@ -542,6 +554,7 @@ fn auth_bridge_unavailable_headers() -> Vec<Header> {
 
 fn verify_auth_unavailable_response() -> VerifyAuthResponse {
     VerifyAuthResponse {
+        cache_until_unix_ms: -1,
         success: false,
         message: "Authentication Service Unavailable".to_string(),
         status: StatusCode::SERVICE_UNAVAILABLE.as_u16() as i32,
@@ -762,6 +775,9 @@ async fn handle_authorize_http(
             preflight.redirect_location.clear();
             preflight.access_denied_reason.clear();
         }
+        if !preflight_rejected && normal_access.authorized {
+            preflight.cache_until_unix_ms = normal_access.cache_until_ms.unwrap_or(-1);
+        }
         response.preflight = Some(preflight);
     }
 
@@ -784,7 +800,13 @@ async fn handle_authorize_http(
         {
             Ok(access) => {
                 response.verify_cache_scope = verify_cache_scope(&access) as i32;
-                response.verify = Some(verify_auth_response_from_access(access));
+                let browser =
+                    access.authenticated && access.grant_type.as_deref() == Some("browser_session");
+                let mut verify = verify_auth_response_from_access(access);
+                if browser {
+                    verify.cache_until_unix_ms = normal_access.cache_until_ms.unwrap_or(-1);
+                }
+                response.verify = Some(verify);
             }
             Err(error) => {
                 tracing::warn!(%error, "auth bridge authorize HTTP verify failed");
@@ -879,6 +901,7 @@ fn verify_auth_response_from_access(access: AuthAccess) -> VerifyAuthResponse {
             .flatten()
     });
     VerifyAuthResponse {
+        cache_until_unix_ms: -1,
         success: access.authenticated,
         message: access.message,
         status: status.as_u16() as i32,
@@ -922,6 +945,7 @@ fn auth_decision(grant_type: Option<&str>, authenticated: bool) -> String {
 
 fn verify_auth_error_response(translator: &Translator) -> VerifyAuthResponse {
     VerifyAuthResponse {
+        cache_until_unix_ms: -1,
         success: false,
         message: auth_route_text(translator, "verifyFailed"),
         status: StatusCode::INTERNAL_SERVER_ERROR.as_u16() as i32,
@@ -1003,6 +1027,7 @@ fn new_preflight_response() -> Response<Body> {
 fn preflight_auth_response_from_http(response: &Response<Body>) -> PreflightAuthResponse {
     let response_headers = response.headers();
     PreflightAuthResponse {
+        cache_until_unix_ms: -1,
         deny: response_headers
             .get("X-Option")
             .and_then(|value| value.to_str().ok())
@@ -1694,6 +1719,112 @@ mod tests {
         assert!(rx.try_recv().is_err());
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn authorization_bursts_share_a_refresh_and_recover_after_writer_contention() {
+        let (_dir, state) = super::super::tests::auth_route_test_state("bridge-pressure").await;
+        let ip = "203.0.113.25";
+        let mut config = state.storage.store.get_config().await.unwrap();
+        config["auth_credential_settings"] =
+            json!({"session_ip_mobility_enabled":true,"session_ip_mobility_window_seconds":1200});
+        state.storage.store.save_config(&config).await.unwrap();
+        let session =
+            super::super::tests::auth_route_test_session(ip, &time_utils::iso_after_seconds(3600));
+        state
+            .storage
+            .store
+            .add_session("hot", &session, 3600)
+            .await
+            .unwrap();
+        let db = tokio_rusqlite::rusqlite::Connection::open(&state.settings.sqlite_path).unwrap();
+        for (parallel, blocked, mode) in [
+            (32, false, HttpAuthMode::PreflightAndVerify),
+            (32, true, HttpAuthMode::PreflightOnly),
+            (128, false, HttpAuthMode::PreflightAndVerify),
+            (32, false, HttpAuthMode::VerifyOnly),
+            (32, false, HttpAuthMode::PreflightAndVerify),
+        ] {
+            let last = time_utils::now_ms() / 1000
+                - if mode == HttpAuthMode::VerifyOnly {
+                    0
+                } else {
+                    300
+                };
+            state
+                .storage
+                .store
+                .save_auth_mobility_active_ip_detail(
+                    "hot",
+                    ip,
+                    last,
+                    &json!({"ip":ip,"lastSeenAt":last}),
+                    3600,
+                )
+                .await
+                .unwrap();
+            if blocked {
+                db.execute_batch("BEGIN IMMEDIATE").unwrap();
+            }
+            let start = tokio::time::Instant::now();
+            let mut tasks = tokio::task::JoinSet::new();
+            let deadline = start
+                + Duration::from_millis(if mode == HttpAuthMode::PreflightOnly {
+                    950
+                } else {
+                    4750
+                });
+            for index in 0..parallel {
+                let state = state.clone();
+                let request = AuthorizeHttpRequest {
+                    context: Some(AuthContext {
+                        client_ip: ip.into(),
+                        cookie: format!("{}=hot", cookies::SESSION_COOKIE_NAME),
+                        forwarded_host: "app.example.com".into(),
+                        forwarded_proto: "https".into(),
+                        forwarded_path: format!("/asset/{index}"),
+                        ..Default::default()
+                    }),
+                    matched: true,
+                    mode: mode as i32,
+                    ..Default::default()
+                };
+                tasks.spawn(async move {
+                    let handler = crate::auth::request_context::scope(
+                        &state,
+                        handle_authorize_http(state.clone(), request),
+                    );
+                    let response = tokio::time::timeout_at(
+                        deadline,
+                        crate::auth::diagnostics::HANDLER_DEADLINE.scope(deadline, handler),
+                    )
+                    .await
+                    .unwrap();
+                    if mode != HttpAuthMode::VerifyOnly {
+                        let preflight = response.preflight.unwrap();
+                        assert!(!preflight_rejects_request(&preflight), "{preflight:?}");
+                    }
+                    if mode != HttpAuthMode::PreflightOnly {
+                        let verify = response.verify.unwrap();
+                        assert!(verify.success, "{verify:?}");
+                        assert!(verify.cache_until_unix_ms > time_utils::now_ms());
+                    }
+                    start.elapsed()
+                });
+            }
+            let mut latencies = vec![];
+            while let Some(result) = tasks.join_next().await {
+                latencies.push(result.unwrap());
+            }
+            if blocked {
+                db.execute_batch("ROLLBACK").unwrap();
+            }
+            latencies.sort();
+            eprintln!(
+                "mode={mode:?} concurrent={parallel} blocked={blocked} p99={:?}",
+                latencies[(parallel * 99 - 1) / 100]
+            );
+        }
+    }
+
     #[tokio::test]
     async fn session_read_failure_rejects_preflight_across_transports() {
         let (dir, state) =
@@ -1701,8 +1832,10 @@ mod tests {
         // Inject a storage error into the test database while keeping the bridge connected.
         let db = tokio_rusqlite::rusqlite::Connection::open(dir.path().join("fn-knock.sqlite3"))
             .unwrap();
-        db.execute_batch("ALTER TABLE kv_strings RENAME TO unavailable_strings")
-            .unwrap();
+        db.execute_batch(
+            "DROP VIEW runtime_strings; ALTER TABLE auth_sessions RENAME TO unavailable_sessions",
+        )
+        .unwrap();
         let context = AuthContext {
             client_ip: "203.0.113.7".into(),
             cookie: format!("{}=test-session", cookies::SESSION_COOKIE_NAME),

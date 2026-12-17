@@ -1149,19 +1149,11 @@ async fn expired_session_response_is_not_blocked_by_held_mobility_lease() {
         )
         .await
         .expect("store expired session fixture");
-    let lock_key = crate::auth_mobility_keys::session_mutation_lock_key(session_id);
-    assert!(
-        state
-            .storage
-            .store
-            .set_json_value_nx_ex(
-                &lock_key,
-                &json!({ "lockId": "held-by-another-request" }),
-                60,
-            )
+    let _held =
+        crate::auth_mobility::acquire_auth_mobility_session_mutation_lease(&state, session_id)
             .await
-            .expect("hold session mutation lock")
-    );
+            .unwrap()
+            .unwrap();
     let mut headers = forwarded_headers("auth.example.com:7999");
     headers.insert(
         header::COOKIE,
@@ -1241,19 +1233,11 @@ async fn expired_follow_session_auto_grant_is_unauthorized_instead_of_scope_deni
         .await
         .expect("publish automatic whitelist snapshot");
 
-    let lock_key = crate::auth_mobility_keys::session_mutation_lock_key(session_id);
-    assert!(
-        state
-            .storage
-            .store
-            .set_json_value_nx_ex(
-                &lock_key,
-                &json!({ "lockId": "held-by-another-request" }),
-                60,
-            )
+    let _held =
+        crate::auth_mobility::acquire_auth_mobility_session_mutation_lease(&state, session_id)
             .await
-            .expect("hold session mutation lock")
-    );
+            .unwrap()
+            .unwrap();
     let wait_ms = expiry_seconds
         .saturating_mul(1_000)
         .saturating_sub(time_utils::now_ms())
@@ -1314,9 +1298,9 @@ async fn expired_follow_session_auto_grant_is_unauthorized_instead_of_scope_deni
             .store
             .get_whitelist_record(record_id)
             .await
-            .expect("read stale auto-whitelist record")
-            .is_some(),
-        "the regression must exercise a stale compiled auto-whitelist while cleanup is blocked"
+            .expect("read automatic whitelist after expiry")
+            .is_none(),
+        "expiry must remove the grant even when a refresh holds the session gate"
     );
 }
 
@@ -2314,7 +2298,7 @@ async fn captcha_admin_rejects_invalid_pow_difficulty() {
     }
 }
 
-fn auth_route_test_session(ip: &str, expires_at: &str) -> LoginSession {
+pub(super) fn auth_route_test_session(ip: &str, expires_at: &str) -> LoginSession {
     LoginSession {
         totp_id: "totp-1".to_string(),
         method: "TOTP".to_string(),

@@ -63,11 +63,6 @@ impl Store {
             .initialize()
             .await
             .storage_stage("schema.typed_login_backoff")?;
-        let typed_mobility = TypedMobilityRepository::new(manager.clone());
-        typed_mobility
-            .initialize()
-            .await
-            .storage_stage("schema.typed_mobility")?;
         let typed_notification_runtime = TypedNotificationRuntimeRepository::new(manager.clone());
         typed_notification_runtime
             .initialize()
@@ -124,7 +119,6 @@ impl Store {
                 typed_hmac_nonce,
                 typed_identity_runtime,
                 typed_login_backoff,
-                typed_mobility,
                 typed_notification_runtime,
                 typed_notifications,
                 typed_passkey_runtime,
@@ -143,7 +137,7 @@ impl Store {
             typed_hmac_nonce_shadow: ShadowTracker::new("legacy_primary_shadow"),
             typed_identity_runtime_shadow: ShadowTracker::new("legacy_primary_shadow"),
             typed_login_backoff_shadow: ShadowTracker::new("legacy_primary_shadow"),
-            typed_mobility_shadow: ShadowTracker::new("dual_write_shadow"),
+            typed_mobility_shadow: ShadowTracker::new("indexed_primary"),
             typed_notification_runtime_shadow: ShadowTracker::new("legacy_primary_shadow"),
             typed_passkey_runtime_shadow: ShadowTracker::new("legacy_primary_shadow"),
             typed_subdomain_grant_shadow: ShadowTracker::new("legacy_primary_shadow"),
@@ -192,12 +186,6 @@ impl Store {
             .rebuild_from_legacy()
             .await
             .storage_stage("rebuild.typed_login_backoff")?;
-        store
-            .typed
-            .typed_mobility
-            .rebuild_from_legacy()
-            .await
-            .storage_stage("rebuild.typed_mobility")?;
         store
             .typed
             .typed_notification_runtime

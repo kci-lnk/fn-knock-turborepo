@@ -13,6 +13,7 @@ pub(super) fn print_help() {
     println!("server-admin-rs");
     println!();
     println!("Commands:");
+    println!("  export-v2-database SOURCE DEST    Offline downgrade copy, sign-in required");
     println!("  reset-panel-password    Clear admin panel password/session state");
 }
 

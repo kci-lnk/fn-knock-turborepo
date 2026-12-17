@@ -922,3 +922,95 @@ async fn whitelist_owner_runtime_typed_failure_rolls_back_restore_and_clear() {
         (0, 0)
     );
 }
+
+#[tokio::test]
+async fn grant_renewal_updates_one_member_and_rolls_back_both_indexes_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("grant-renewal.sqlite3");
+    let store = Store::connect(&path).await.unwrap();
+    let host = "many.example.com";
+    let (key, index) = subdomain_grant_keys("target", host);
+    let (other, _) = subdomain_grant_keys("untouched", host);
+    let (expired, _) = subdomain_grant_keys("expired-score", host);
+    let raw = subdomain_grant_document(host, 1_700_000_010);
+    let next = subdomain_grant_document(host, 1_700_000_020);
+    for (id, score) in [(&key, 80), (&other, 80), (&expired, 15)] {
+        assert!(
+            store
+                .set_expiring_string_with_zset_limit(id, &raw, 60, &index, 10, score, 3)
+                .await
+                .unwrap()
+        );
+    }
+    let db = open_fixture_connection(&path);
+    db.execute_batch(
+        "CREATE TRIGGER forbid_live_delete BEFORE DELETE ON subdomain_rule_grant_active_entries
+         WHEN OLD.expires_at_score > 20 BEGIN SELECT RAISE(ABORT, 'rewrote live member'); END;
+         CREATE TRIGGER fail_renewal BEFORE UPDATE ON subdomain_rule_grant_active_entries
+         BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+    )
+    .unwrap();
+    assert!(
+        store
+            .renew_expiring_string_with_zset_limit(&key, &raw, &next, 60, &index, 20, 90, 3)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        store.get_string_value_auth(&key).await.unwrap().as_deref(),
+        Some(raw.as_str())
+    );
+    let scores = |table: &str, column: &str| {
+        db.prepare(&format!("SELECT {column} FROM {table} ORDER BY 1"))
+            .unwrap()
+            .query_map([], |row| row.get::<_, f64>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    for (table, col) in [
+        ("kv_zset", "score"),
+        ("subdomain_rule_grant_active_entries", "expires_at_score"),
+    ] {
+        assert_eq!(scores(table, col), [15., 80., 80.]);
+    }
+    db.execute_batch("DROP TRIGGER fail_renewal").unwrap();
+    assert!(
+        store
+            .renew_expiring_string_with_zset_limit(&key, &raw, &next, 60, &index, 20, 90, 3)
+            .await
+            .unwrap()
+    );
+    for (table, col) in [
+        ("kv_zset", "score"),
+        ("subdomain_rule_grant_active_entries", "expires_at_score"),
+    ] {
+        assert_eq!(scores(table, col), [80., 90.]);
+    }
+    assert_eq!(
+        store
+            .get_string_value_auth(&other)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(raw.as_str())
+    );
+    assert_eq!(
+        store.get_string_value_auth(&key).await.unwrap().as_deref(),
+        Some(next.as_str())
+    );
+    assert!(store.typed_subdomain_grant_shadow_status().healthy);
+    db.execute_batch("DROP TRIGGER forbid_live_delete; DELETE FROM subdomain_rule_grant_active_entries WHERE expires_at_score=90").unwrap();
+    assert_eq!(
+        store.get_string_value_auth(&key).await.unwrap().as_deref(),
+        Some(next.as_str())
+    );
+    assert_eq!(
+        scores("subdomain_rule_grant_active_entries", "expires_at_score"),
+        [80., 90.]
+    );
+    assert_eq!(
+        store.typed_subdomain_grant_shadow_status().mismatch_count,
+        1
+    );
+}

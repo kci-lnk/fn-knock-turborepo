@@ -7371,6 +7371,18 @@
           "message": {
             "type": "string"
           },
+          "networkSignal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "targetId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "time": {
             "format": "date-time",
             "type": "string"
@@ -7855,6 +7867,71 @@
         ],
         "type": "object"
       },
+      "DdnsRecoveryData": {
+        "properties": {
+          "checkedAt": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "cooldownUntil": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "detected": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "interfaceName": {
+            "type": "string"
+          },
+          "interfaces": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "lastResult": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phase": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "interfaceName",
+          "detected",
+          "interfaces",
+          "phase"
+        ],
+        "type": "object"
+      },
+      "DdnsRecoveryUpdateData": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "interfaceName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "interfaceName"
+        ],
+        "type": "object"
+      },
       "DdnsRejectedAddressData": {
         "properties": {
           "address": {
@@ -7934,6 +8011,16 @@
               "null"
             ]
           },
+          "ipv6Recovery": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DdnsRecoveryUpdateData"
+              }
+            ]
+          },
           "publicCheckSources": {
             "oneOf": [
               {
@@ -8010,6 +8097,16 @@
               "domain"
             ],
             "type": "string"
+          },
+          "ipv6Recovery": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DdnsRecoveryData"
+              }
+            ]
           },
           "lastCheck": {
             "$ref": "#/components/schemas/DdnsLastCheckData"

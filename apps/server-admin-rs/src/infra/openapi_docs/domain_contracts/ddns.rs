@@ -23,6 +23,7 @@ pub(super) struct DdnsSettingsData {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct DdnsSettingsUpdateData {
+    ipv6_recovery: Option<DdnsRecoveryUpdateData>,
     update_proxy: Option<DdnsUpdateProxyUpdateData>,
     update_interval_minutes: Option<i64>,
     public_check_sources: Option<DdnsPublicCheckSourcesData>,
@@ -284,6 +285,7 @@ pub(super) struct DdnsTargetListData {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct DdnsStatusData {
+    ipv6_recovery: Option<DdnsRecoveryData>,
     update_proxy: DdnsUpdateProxyData,
     enabled: bool,
     #[schema(required = true)]
@@ -308,7 +310,10 @@ pub(super) struct DdnsStatusData {
 }
 
 #[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct DdnsLogEntryData {
+    target_id: Option<String>,
+    network_signal: Option<String>,
     time: String,
     level: String,
     message: String,
@@ -377,4 +382,24 @@ pub(super) struct DdnsUpdateProxyTestResultData {
     status: Option<u16>,
     #[schema(required = true)]
     error: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DdnsRecoveryUpdateData {
+    enabled: bool,
+    interface_name: String,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DdnsRecoveryData {
+    enabled: bool,
+    interface_name: String,
+    detected: String,
+    interfaces: Vec<String>,
+    phase: String,
+    checked_at: Option<i64>,
+    cooldown_until: Option<i64>,
+    last_result: Option<String>,
 }

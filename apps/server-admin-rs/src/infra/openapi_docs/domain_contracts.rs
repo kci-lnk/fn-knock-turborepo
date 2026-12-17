@@ -1045,6 +1045,8 @@ struct BackupImportResultData {
     DdnsUpdateProxyTestBodyData,
     DdnsUpdateProxyTestResultData,
     DdnsUpdateProxyUpdateData,
+    DdnsRecoveryData,
+    DdnsRecoveryUpdateData,
     DdnsSettingsData,
     DdnsSettingsUpdateData,
     DdnsToggleBodyData,

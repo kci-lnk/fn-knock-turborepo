@@ -9592,6 +9592,8 @@ export interface components {
             /** @enum {string} */
             level: "info" | "warn" | "error";
             message: string;
+            networkSignal?: string | null;
+            targetId?: string | null;
             /** Format: date-time */
             time: string;
         };
@@ -9692,6 +9694,22 @@ export interface components {
         DdnsPublicCheckTestResultsData: {
             results: components["schemas"]["DdnsPublicCheckTestResultData"][];
         };
+        DdnsRecoveryData: {
+            /** Format: int64 */
+            checkedAt?: number | null;
+            /** Format: int64 */
+            cooldownUntil?: number | null;
+            detected: string;
+            enabled: boolean;
+            interfaceName: string;
+            interfaces: string[];
+            lastResult?: string | null;
+            phase: string;
+        };
+        DdnsRecoveryUpdateData: {
+            enabled: boolean;
+            interfaceName: string;
+        };
         DdnsRejectedAddressData: {
             address: string | null;
             reasons: string[];
@@ -9710,6 +9728,7 @@ export interface components {
         DdnsSettingsUpdateData: {
             /** @enum {string|null} */
             httpTransport?: "curl" | "node" | "fetch" | null;
+            ipv6Recovery?: null | components["schemas"]["DdnsRecoveryUpdateData"];
             publicCheckSources?: null | components["schemas"]["DdnsPublicCheckSourcesData"];
             /** @enum {string|null} */
             publicDnsProvider?: "none" | "alidns" | "tencent" | "cloudflare" | "google" | null;
@@ -9726,6 +9745,7 @@ export interface components {
             httpTransport: "curl" | "node";
             /** @enum {string} */
             ipSource: "public" | "interface" | "static" | "domain";
+            ipv6Recovery?: null | components["schemas"]["DdnsRecoveryData"];
             lastCheck: components["schemas"]["DdnsLastCheckData"];
             lastIP: components["schemas"]["DdnsLastIpData"];
             networkInterface: string;

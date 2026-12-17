@@ -18,6 +18,19 @@ pub(super) async fn run_automatic_ddns_check(
     emit_skip_log: bool,
     emit_noop_log: bool,
 ) -> anyhow::Result<()> {
+    try_automatic_ddns_check(state, trigger, emit_skip_log, emit_noop_log)
+        .await
+        .map(|_| ())
+}
+
+// A recovery check must distinguish contention from a completed pass so a
+// concurrent scheduled update cannot consume a freshly verified address.
+pub(super) async fn try_automatic_ddns_check(
+    state: &AppState,
+    trigger: &str,
+    emit_skip_log: bool,
+    emit_noop_log: bool,
+) -> anyhow::Result<bool> {
     if state
         .storage
         .store
@@ -26,7 +39,7 @@ pub(super) async fn run_automatic_ddns_check(
         .as_deref()
         != Some("true")
     {
-        return Ok(());
+        return Ok(true);
     }
 
     let lock_key = format!("fn_knock:lock:{DDNS_UPDATE_LOCK_NAME}");
@@ -41,7 +54,7 @@ pub(super) async fn run_automatic_ddns_check(
         )
         .await?;
     if !acquired {
-        return Ok(());
+        return Ok(false);
     }
 
     let translator = Translator::from_state(state).await;
@@ -49,10 +62,18 @@ pub(super) async fn run_automatic_ddns_check(
         let targets = list_targets(state).await?;
         let settings_raw = state.storage.store.get_string_value(DDNS_SETTINGS).await?;
         let settings = parse_settings(settings_raw.as_deref());
+        let scope = if trigger == "recovery" {
+            Some(recovery::retry_scope(state).await?)
+        } else {
+            None
+        };
         for target in targets
             .into_iter()
             .filter(|target| target.meta.is_primary || target.meta.enabled)
         {
+            if let Some(scope) = &scope && !scope.includes(&target) {
+                continue;
+            }
             if let Err(error) = run_automatic_ddns_target(
                 state,
                 &target,
@@ -99,7 +120,7 @@ pub(super) async fn run_automatic_ddns_check(
     {
         tracing::warn!(%error, "failed to release DDNS update lock");
     }
-    result
+    result.map(|_| true)
 }
 
 pub(super) async fn run_automatic_ddns_target(
@@ -161,15 +182,34 @@ pub(super) async fn run_automatic_ddns_target(
     )
     .await?;
 
-    let mut ips = resolve_target_ips(target, settings, translator).await?;
+    let mut ips = resolve_ips_for_check(Some(state), target, settings, translator)
+        .await
+        .inspect_err(|_| {
+            if recovery::dynamic(target) {
+                recovery::notify(state);
+            }
+        })?;
+    if recovery::dynamic(target)
+        && (ips.ipv6.is_none() || ips.warnings.iter().any(|w| w.signal == Some("dual")))
+    {
+        recovery::notify(state);
+    }
     stabilize_automatic_interface_ips(state, target, &mut ips, translator).await?;
+    recovery::prefer_live(state, target, &mut ips).await;
     for warning in &ips.warnings {
-        append_target_log(
+        let signal = if trigger == "cron" && recovery::supported(state) && recovery::dynamic(target)
+        {
+            warning.signal
+        } else {
+            None
+        };
+        append_network_log(
             state,
             "warn",
             target,
-            &trigger_message(translator, trigger, warning),
+            &trigger_message(translator, trigger, &warning.message),
             translator,
+            signal,
         )
         .await?;
     }
@@ -315,6 +355,9 @@ pub(super) async fn run_automatic_ddns_target(
     )
     .await;
 
+    if !result.success && recovery::dynamic(target) && recovery::network_error(&result.message) {
+        recovery::notify(state);
+    }
     if result.success {
         let message = trigger_message(
             translator,
@@ -336,7 +379,8 @@ pub(super) async fn run_automatic_ddns_target(
         )
         .await?;
         set_target_last_check(state, target, "updated", &message).await?;
-        append_target_log(state, "info", target, &message, translator).await?;
+        let signal = recovery::lookup_result(state, &ips);
+        append_network_log(state, "info", target, &message, translator, signal).await?;
     } else {
         let message = trigger_message(
             translator,
@@ -456,6 +500,7 @@ pub(super) fn trigger_message(translator: &Translator, trigger: &str, message: &
 
 pub(super) fn trigger_label(translator: &Translator, trigger: &str) -> String {
     match trigger {
+        "recovery" => ddns_text(translator, "recovery.title", &[]),
         "startup" => ddns_text(translator, "triggerStartup", &[]),
         "enable" => ddns_text(translator, "triggerEnable", &[]),
         _ => ddns_text(translator, "triggerCron", &[]),
@@ -463,6 +508,15 @@ pub(super) fn trigger_label(translator: &Translator, trigger: &str) -> String {
 }
 
 pub(super) async fn resolve_target_ips(
+    target: &DDNSTargetRecord,
+    settings: &Value,
+    translator: &Translator,
+) -> anyhow::Result<ResolvedTargetIps> {
+    resolve_ips_for_check(None, target, settings, translator).await
+}
+
+async fn resolve_ips_for_check(
+    state: Option<&AppState>,
     target: &DDNSTargetRecord,
     settings: &Value,
     translator: &Translator,
@@ -634,7 +688,7 @@ pub(super) async fn resolve_target_ips(
                 .get("publicCheckSources")
                 .map(normalize_public_check_sources)
                 .unwrap_or_else(default_public_check_sources);
-            let ips = detect_current_public_ips(
+            let mut ips = detect_current_public_ips(
                 &sources,
                 settings
                     .get("httpTransport")
@@ -650,35 +704,42 @@ pub(super) async fn resolve_target_ips(
                 translator,
             )
             .await;
+            if let Some(state) = state
+                && enable_ipv6
+                && ips.ipv6.is_none()
+                && let Some((interface, addr)) = recovery::live_source(state, target).await
+                && let Some(ip) =
+                    retry_public_ipv6(settings, &sources, &interface, addr, translator).await
+            {
+                ips.ipv6 = Some(ip);
+                ips.ipv6_error = None;
+            }
             let mut warnings = Vec::new();
-            if enable_ipv4 && let Some(message) = ips.ipv4_error.clone() {
-                warnings.push(ddns_text(
+            if enable_ipv4 && let Some(error) = ips.ipv4_error {
+                warnings.push(recovery::AddressWarning::lookup(
                     translator,
-                    if ips.ipv6.is_some() {
-                        "ipv4FailedContinueIpv6"
-                    } else {
-                        "ipv4Failed"
-                    },
-                    &[("error", message)],
+                    "ipv4",
+                    ips.ipv6.is_some(),
+                    error,
                 ));
             }
-            if enable_ipv6 && let Some(message) = ips.ipv6_error.clone() {
-                warnings.push(ddns_text(
+            if enable_ipv6 && let Some(error) = ips.ipv6_error {
+                warnings.push(recovery::AddressWarning::lookup(
                     translator,
-                    if ips.ipv4.is_some() {
-                        "ipv6FailedContinueIpv4"
-                    } else {
-                        "ipv6Failed"
-                    },
-                    &[("error", message)],
+                    "ipv6",
+                    ips.ipv4.is_some(),
+                    error,
                 ));
             }
             if enable_ipv6
                 && let Some(ipv6) = ips.ipv6.as_deref()
-                && let Some(warning) =
+                && let Some(message) =
                     public_ipv6_not_selectable_warning(&network_interface, ipv6, translator)
             {
-                warnings.push(warning);
+                warnings.push(recovery::AddressWarning {
+                    message,
+                    signal: None,
+                });
             }
             Ok(ResolvedTargetIps {
                 ipv4: ips.ipv4,
@@ -1593,13 +1654,24 @@ pub(super) async fn append_target_log(
     message: &str,
     translator: &Translator,
 ) -> anyhow::Result<()> {
+    append_network_log(state, level, target, message, translator, None).await
+}
+
+pub(super) async fn append_network_log(
+    state: &AppState,
+    level: &str,
+    target: &DDNSTargetRecord,
+    message: &str,
+    translator: &Translator,
+    signal: Option<&str>,
+) -> anyhow::Result<()> {
     let summary = target_summary(target, translator);
     let name = summary
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let entry = json!({
+    let mut entry = json!({
         "time": time_utils::now_iso(),
         "level": level,
         "message": format!("{} {message}", target_log_label(target, &summary, translator)),
@@ -1608,6 +1680,9 @@ pub(super) async fn append_target_log(
         "provider": target.meta.provider,
         "isPrimary": target.meta.is_primary
     });
+    if let Some(kind) = signal {
+        entry["networkSignal"] = json!(kind);
+    }
     state
         .storage
         .store

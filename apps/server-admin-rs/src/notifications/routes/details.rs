@@ -661,6 +661,12 @@ pub(super) fn build_notification_details(
                 join_localized_list(&scanner_paths, translator),
             );
         }
+        "FN_EVENT_DDNS_UPDATE_COMPLETED"
+            if read_payload_value(event, "network_recovery") == "true" =>
+        {
+            summary = read_payload_value(event, "message");
+            overview = summary.clone();
+        }
         "FN_EVENT_DDNS_UPDATE_COMPLETED" => {
             let target_name = default_string(
                 read_payload_value(event, "target_name")

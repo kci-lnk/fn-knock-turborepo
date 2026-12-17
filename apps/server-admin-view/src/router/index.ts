@@ -260,6 +260,12 @@ const router = createRouter({
             import("../views/system-settings/SidebarMenuOrderSettings.vue"),
         },
         {
+          path: "system/fnos-ipv6-recovery",
+          name: "FnosIpv6Recovery",
+          component: () =>
+            import("../views/system-settings/FnosIpv6Recovery.vue"),
+        },
+        {
           path: "system/fnos-certificate-sync",
           name: "FnosCertificateSyncSettings",
           component: () =>
@@ -359,6 +365,7 @@ router.beforeEach(async (to, from) => {
     to.path !== "/tunnel" &&
     !to.path.startsWith("/tunnel/") &&
     to.path !== "/system/smart-connect" &&
+    to.name !== "FnosIpv6Recovery" &&
     to.path !== "/system/fnos-certificate-sync"
   ) {
     return true;
@@ -369,7 +376,7 @@ router.beforeEach(async (to, from) => {
     await configStore.loadConfig();
   }
 
-  if (configStore.config?.run_type === 0) {
+  if (configStore.config?.run_type === 0 && to.name !== "FnosIpv6Recovery") {
     if (to.path === "/terminal") {
       return true;
     }
@@ -433,6 +440,7 @@ router.beforeEach(async (to, from) => {
     canUseSshSecurity: configStore.canUseSshSecurity,
     sshSecurityEnabled: configStore.config?.ssh_security?.enabled === true,
     canUseSmartConnect: configStore.canUseSmartConnect,
+    isFpkDeployment: configStore.isFpkDeployment,
     canUseFnosCertificateSync: configStore.canUseFnosCertificateSync,
     wolEnabled: configStore.config?.wol_feature?.enabled === true,
   });

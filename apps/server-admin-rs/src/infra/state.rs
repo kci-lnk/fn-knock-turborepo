@@ -69,6 +69,8 @@ pub struct AppStateInner {
     pub(crate) system_monitor_reload_notify: Notify,
     pub(crate) waf_event_drain_reload_notify: Notify,
     pub(crate) ssh_security_maintenance_notify: Notify,
+    pub(crate) ddns_recovery_notify: Notify,
+    pub(crate) ddns_recovery_status: RwLock<Value>,
     pub ddns_schedule_reload: Notify,
     pub fnos_network_tuning_update_lock: Mutex<()>,
     /// Serializes the Go loopback listener, dual-stack firewall rules and
@@ -458,6 +460,8 @@ impl AppState {
                 system_monitor_reload_notify: Notify::new(),
                 waf_event_drain_reload_notify: Notify::new(),
                 ssh_security_maintenance_notify: Notify::new(),
+                ddns_recovery_notify: Notify::new(),
+                ddns_recovery_status: RwLock::new(Value::Null),
                 ddns_schedule_reload: Notify::new(),
                 fnos_network_tuning_update_lock: Mutex::new(()),
                 fnos_connect_waf_update_lock: Mutex::new(()),

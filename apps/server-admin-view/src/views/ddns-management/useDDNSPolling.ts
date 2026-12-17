@@ -50,7 +50,7 @@ export const useDDNSPolling = ({
     onData: (payload) => {
       logs.value = mergePollingLogWindow(
         logs.value,
-        payload.logs as LogEntry[],
+        payload.logs,
         {
           reset: payload.reset,
           max: DEFAULT_LOG_WINDOW_SIZE,

@@ -54,6 +54,23 @@ impl Store {
         .await
     }
 
+    /// Reserve an action until its owner explicitly releases it, including across restarts.
+    pub(crate) async fn claim_json_once(
+        &self,
+        key: &str,
+        value: &Value,
+    ) -> crate::storage::StorageResult<bool> {
+        self.verify_whitelist_runtime_shadow_key(key).await?;
+        let mut conn = self.conn();
+        let result: Option<String> = redis::cmd("SET")
+            .arg(key)
+            .arg(value.to_string())
+            .arg("NX")
+            .query_async(&mut conn)
+            .await?;
+        Ok(result.as_deref() == Some("OK"))
+    }
+
     pub async fn set_json_value_nx_ex(
         &self,
         key: &str,

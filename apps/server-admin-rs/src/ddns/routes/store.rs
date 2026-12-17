@@ -48,6 +48,7 @@ pub(super) async fn build_ddns_status(
         .count();
 
     Ok(json!({
+        "ipv6Recovery": recovery::status(state).await,
         "enabled": enabled,
         "updateProxy": DDNSUpdateProxy::from_settings(&settings).public_value(),
         "provider": primary.meta.provider,
@@ -189,7 +190,16 @@ pub(super) async fn read_legacy_primary_target(
             .hgetall_string_map(DDNS_LEGACY_LAST_CHECK)
             .await?,
     );
-    let now = time_utils::now_iso();
+    // Legacy profiles do not have a configuration timestamp. Using the
+    // polling time here invalidates the entire log window on every request.
+    let now = if provider.is_some() && recovery::supported(state) {
+        last_ip["updated_at"]
+            .as_str()
+            .unwrap_or("1970-01-01T00:00:00Z")
+            .to_owned()
+    } else {
+        time_utils::now_iso()
+    };
     Ok(DDNSTargetRecord {
         meta: DDNSTargetMeta {
             id: PRIMARY_TARGET_ID.to_string(),

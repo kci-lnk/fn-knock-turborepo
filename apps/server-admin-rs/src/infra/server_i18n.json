@@ -2001,7 +2001,20 @@
       "updateProxyTimeout": "DDNS 更新代理请求超时；未回退直连。",
       "updateProxyTlsFailed": "DDNS 代理链路 TLS 校验或协商失败，请检查代理和服务商证书。",
       "updateProxyUnsupported": "系统 cURL 不支持此代理协议，请切换到内置 HTTP 或升级 cURL。",
-      "updateProxyTestHttpFailed": "代理测试地址返回 HTTP {status}，请检查代理设置或更换节点。"
+      "updateProxyTestHttpFailed": "代理测试地址返回 HTTP {status}，请检查代理设置或更换节点。",
+      "recovery": {
+        "title": "IPv6 自愈",
+        "blocked": "恢复网卡不可用，请检查网络配置",
+        "healthy": "网络正常",
+        "checking": "正在复查",
+        "refreshing": "正在刷新 IPv6",
+        "reconnecting": "正在重连",
+        "failed": "恢复失败，已停止重连",
+        "restored": "已恢复",
+        "rolledBack": "已回滚",
+        "unknown": "结果待确认",
+        "alternative": "已切换地址"
+      }
     },
     "smartConnect": {
       "runTypes": {
@@ -5283,7 +5296,20 @@
       "updateProxyTimeout": "DDNS 更新代理請求逾時；未回退直連。",
       "updateProxyTlsFailed": "DDNS 代理連線的 TLS 驗證或交涉失敗，請檢查代理和服務商憑證。",
       "updateProxyUnsupported": "系統 cURL 不支援此代理協定，請切換至內建 HTTP 或升級 cURL。",
-      "updateProxyTestHttpFailed": "代理測試位址傳回 HTTP {status}，請檢查代理設定或更換節點。"
+      "updateProxyTestHttpFailed": "代理測試位址傳回 HTTP {status}，請檢查代理設定或更換節點。",
+      "recovery": {
+        "title": "IPv6 自癒",
+        "blocked": "復原網卡無法使用，請檢查網路設定",
+        "healthy": "網路正常",
+        "checking": "正在複查",
+        "refreshing": "正在重新整理 IPv6",
+        "reconnecting": "正在重新連線",
+        "failed": "復原失敗，已停止重連",
+        "restored": "已復原",
+        "rolledBack": "已還原",
+        "unknown": "結果待確認",
+        "alternative": "已切換位址"
+      }
     },
     "smartConnect": {
       "runTypes": {
@@ -8565,7 +8591,20 @@
       "updateProxyTimeout": "DDNS update proxy request timed out; no direct fallback was attempted.",
       "updateProxyTlsFailed": "TLS verification or negotiation failed on the DDNS proxy route. Check the proxy and provider certificates.",
       "updateProxyUnsupported": "The system cURL does not support this proxy protocol. Switch to built-in HTTP or upgrade cURL.",
-      "updateProxyTestHttpFailed": "The proxy test endpoint returned HTTP {status}. Check the proxy settings or try another server."
+      "updateProxyTestHttpFailed": "The proxy test endpoint returned HTTP {status}. Check the proxy settings or try another server.",
+      "recovery": {
+        "title": "IPv6 recovery",
+        "blocked": "Check the recovery interface and network settings.",
+        "healthy": "Healthy",
+        "checking": "Rechecking",
+        "refreshing": "Refreshing IPv6",
+        "reconnecting": "Reconnecting",
+        "failed": "Recovery failed. Retries stopped.",
+        "restored": "Restored",
+        "rolledBack": "Rolled back",
+        "unknown": "Unconfirmed",
+        "alternative": "Address switched"
+      }
     },
     "smartConnect": {
       "runTypes": {
@@ -11847,7 +11886,20 @@
       "updateProxyTimeout": "DDNS 업데이트 프록시 요청 시간이 초과되었습니다. 직접 연결로 전환하지 않았습니다.",
       "updateProxyTlsFailed": "DDNS 프록시 경로에서 TLS 검증 또는 협상에 실패했습니다. 프록시 및 공급자 인증서를 확인하세요.",
       "updateProxyUnsupported": "시스템 cURL이 이 프록시 프로토콜을 지원하지 않습니다. 내장 HTTP로 전환하거나 cURL을 업그레이드하세요.",
-      "updateProxyTestHttpFailed": "프록시 테스트 주소가 HTTP {status}를 반환했습니다. 프록시 설정을 확인하거나 다른 서버를 사용하세요."
+      "updateProxyTestHttpFailed": "프록시 테스트 주소가 HTTP {status}를 반환했습니다. 프록시 설정을 확인하거나 다른 서버를 사용하세요.",
+      "recovery": {
+        "title": "IPv6 자동 복구",
+        "blocked": "복구 인터페이스 및 네트워크 설정을 확인하세요.",
+        "healthy": "정상",
+        "checking": "재검사 중",
+        "refreshing": "IPv6 갱신 중",
+        "reconnecting": "다시 연결 중",
+        "failed": "복구 실패, 재연결 중지",
+        "restored": "복구됨",
+        "rolledBack": "롤백됨",
+        "unknown": "미확인",
+        "alternative": "주소 변경됨"
+      }
     },
     "smartConnect": {
       "runTypes": {
@@ -15129,7 +15181,20 @@
       "updateProxyTimeout": "DDNS 更新プロキシのリクエストがタイムアウトしました。直接接続には切り替えていません。",
       "updateProxyTlsFailed": "DDNS プロキシ経路の TLS 検証または通信確立に失敗しました。プロキシとプロバイダーの証明書を確認してください。",
       "updateProxyUnsupported": "システムの cURL はこのプロキシ方式に未対応です。内蔵 HTTP に切り替えるか cURL を更新してください。",
-      "updateProxyTestHttpFailed": "プロキシのテスト先が HTTP {status} を返しました。設定を確認するか、別のサーバーをお試しください。"
+      "updateProxyTestHttpFailed": "プロキシのテスト先が HTTP {status} を返しました。設定を確認するか、別のサーバーをお試しください。",
+      "recovery": {
+        "title": "IPv6 自動復旧",
+        "blocked": "ネットワーク設定と復旧用インターフェイスを確認してください",
+        "healthy": "正常",
+        "checking": "再確認中",
+        "refreshing": "IPv6 更新中",
+        "reconnecting": "再接続中",
+        "failed": "復旧失敗、再接続を停止しました",
+        "restored": "復旧済み",
+        "rolledBack": "ロールバック済み",
+        "unknown": "未確認",
+        "alternative": "アドレス切替済み"
+      }
     },
     "smartConnect": {
       "runTypes": {

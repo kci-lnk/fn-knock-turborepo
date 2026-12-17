@@ -13,6 +13,7 @@ mod i18n;
 mod interface_selector;
 mod providers;
 mod public_check;
+mod recovery;
 mod route_actions;
 mod settings;
 mod store;
@@ -110,6 +111,7 @@ struct ToggleBody {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SettingsBody {
+    ipv6_recovery: Option<recovery::Update>,
     update_proxy: Option<DDNSUpdateProxyUpdate>,
     update_interval_minutes: Option<i64>,
     public_check_sources: Option<Value>,
@@ -198,7 +200,7 @@ struct ResolvedTargetIps {
     ipv6: Option<String>,
     source: &'static str,
     source_label: String,
-    warnings: Vec<String>,
+    warnings: Vec<recovery::AddressWarning>,
     selection_logs: Vec<String>,
     interface_resolutions: HashMap<String, InterfaceAddressResolution>,
     update_scope: &'static str,
@@ -242,6 +244,7 @@ pub(crate) fn ddns_openapi_routes() -> OpenApiRouter<AppState> {
 }
 
 pub fn start_ddns_tasks(state: AppState) {
+    recovery::start(&state);
     let startup_state = state.clone();
     state.spawn_background("ddns-startup-check", async move {
         tokio::select! {
@@ -293,6 +296,7 @@ pub fn start_ddns_tasks(state: AppState) {
 
 pub(super) fn reload_ddns_schedule(state: &AppState) {
     state.ddns_schedule_reload.notify_one();
+    recovery::notify(state);
 }
 
 #[utoipa::path(get, path = "/api/admin/ddns/status", tag = "ddns", operation_id = "get_api_admin_ddns_status", responses((status = 200, description = "DDNS status")))]
@@ -330,6 +334,7 @@ async fn toggle(State(state): State<AppState>, Json(body): Json<ToggleBody>) -> 
         .await
     {
         Ok(()) => {
+            recovery::notify(&state);
             if body.enabled && !was_enabled {
                 let run_state = state.clone();
                 state.spawn_background("ddns-enable-check", async move {
@@ -442,6 +447,11 @@ async fn update_settings(
     let public_dns_provider =
         merge_public_dns_provider_update(body.public_dns_provider.as_deref(), &current);
     let proxy = DDNSUpdateProxy::from_settings(&current);
+    let changes_ddns = body.update_proxy.is_some()
+        || body.update_interval_minutes.is_some()
+        || body.public_check_sources.is_some()
+        || body.http_transport.is_some()
+        || body.public_dns_provider.is_some();
     let proxy = match body.update_proxy {
         Some(update) => match proxy.merge(update) {
             Ok(proxy) => proxy,
@@ -461,17 +471,39 @@ async fn update_settings(
         "httpTransport": normalize_http_transport(Some(&Value::String(http_transport.to_string()))),
         "publicDnsProvider": public_dns_provider
     });
-    let serialized = serde_json::to_string(&stored).unwrap_or_default();
+    let recovery_only = body.ipv6_recovery.is_some() && !changes_ddns;
+    let mut writes = Vec::new();
+    if !recovery_only {
+        writes.push((DDNS_SETTINGS, &stored));
+    }
+    let recovery_config;
+    if let Some(update) = body.ipv6_recovery {
+        recovery_config = match recovery::validate(&state, update).await {
+            Ok(v) => v,
+            Err(err) => {
+                tracing::warn!(%err,"invalid IPv6 recovery settings");
+                return response::error(
+                    StatusCode::BAD_REQUEST,
+                    ddns_text(&translator, "recovery.blocked", &[]),
+                );
+            }
+        };
+        writes.push((recovery::CONFIG, &recovery_config));
+    }
     match state
         .storage
         .store
-        .set_string_value(DDNS_SETTINGS, &serialized)
+        .set_json_values_atomically(&writes)
         .await
     {
         Ok(()) => {
-            reload_ddns_schedule(&state);
+            if recovery_only {
+                recovery::notify(&state);
+            } else {
+                reload_ddns_schedule(&state);
+            }
             response::ok(public_ddns_settings(parse_settings(Some(
-                serialized.as_str(),
+                &stored.to_string(),
             ))))
             .into_response()
         }
@@ -891,14 +923,21 @@ async fn manual_test_target(state: &AppState, id: &str) -> Response {
                     ),
                 ],
             );
-            if let Err(error) =
-                append_target_log(state, "info", &target, &current_message, &translator).await
+            if let Err(error) = append_network_log(
+                state,
+                "info",
+                &target,
+                &current_message,
+                &translator,
+                recovery::lookup_result(state, &ips),
+            )
+            .await
             {
                 tracing::warn!(%error, "failed to append DDNS detected IP log");
             }
             for warning in &ips.warnings {
                 if let Err(error) =
-                    append_target_log(state, "warn", &target, warning, &translator).await
+                    append_target_log(state, "warn", &target, &warning.message, &translator).await
                 {
                     tracing::warn!(%error, "failed to append DDNS warning log");
                 }

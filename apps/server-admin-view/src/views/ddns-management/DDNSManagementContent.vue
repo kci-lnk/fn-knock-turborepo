@@ -10,6 +10,7 @@ import DDNSExtraTargetsCard from "./DDNSExtraTargetsCard.vue";
 import DDNSLogsCard from "./DDNSLogsCard.vue";
 import DDNSPrimaryConfigCard from "./DDNSPrimaryConfigCard.vue";
 import DDNSPublicCheckDialog from "./DDNSPublicCheckDialog.vue";
+import DDNSRecoveryAlert from "./DDNSRecoveryAlert.vue";
 import DDNSStatusCard from "./DDNSStatusCard.vue";
 import DDNSTargetDialog from "./DDNSTargetDialog.vue";
 import DDNSUpdateIntervalDialog from "./DDNSUpdateIntervalDialog.vue";
@@ -17,6 +18,7 @@ import type { DDNSManagementPageController } from "./useDDNSManagementPage";
 
 const props = defineProps<{ controller: DDNSManagementPageController }>();
 const {
+  recoveryAlert,
   updateProxy,
   updateProxyDraft,
   configuredNetworkInterface,
@@ -184,6 +186,8 @@ const {
       :show-ipv6-status="showIPv6Status"
       :update-interval-label="updateIntervalLabel"
     />
+
+    <DDNSRecoveryAlert v-if="recoveryAlert" :hint="recoveryAlert" />
 
     <DDNSPrimaryConfigCard
       :enabled="enabled"

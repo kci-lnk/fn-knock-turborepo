@@ -37,8 +37,8 @@ const { t } = useI18n();
 
 <template>
   <Card class="overflow-hidden py-5 mb-6">
-    <CardHeader>
-      <div class="flex items-center justify-between">
+    <CardHeader class="max-sm:px-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <CardTitle class="text-base font-medium flex items-center gap-2">
           {{ t("admin.ddns.statusTitle") }}
           <LiveStatusBadge
@@ -64,7 +64,7 @@ const { t } = useI18n();
       </div>
     </CardHeader>
 
-    <CardContent>
+    <CardContent class="max-sm:px-4">
       <div
         class="grid gap-4 xl:grid-cols-[minmax(10rem,1fr)_auto] xl:items-center xl:gap-6"
       >
@@ -73,12 +73,12 @@ const { t } = useI18n();
         >
           <div
             v-if="showIpv4Status"
-            class="flex min-w-0 items-center gap-4 md:shrink-0"
+            class="flex min-w-0 items-center gap-2 sm:gap-4 md:shrink-0"
           >
-            <div class="p-2.5 rounded-xl">
+            <div class="p-1 sm:p-2.5 rounded-xl">
               <Wifi class="h-5 w-5" />
             </div>
-            <div class="space-y-1">
+            <div class="min-w-0 space-y-1">
               <p
                 class="text-[10px] uppercase tracking-wider font-semibold text-muted-foreground"
               >
@@ -105,10 +105,10 @@ const { t } = useI18n();
 
           <div
             v-if="showIpv6Status"
-            class="flex min-w-0 flex-1 items-center gap-4"
+            class="flex min-w-0 flex-1 items-center gap-2 sm:gap-4"
             :class="showIpv4Status ? 'md:border-l md:pl-6' : ''"
           >
-            <div class="p-2.5 rounded-xl shrink-0">
+            <div class="p-1 sm:p-2.5 rounded-xl shrink-0">
               <Globe class="h-5 w-5" />
             </div>
             <div class="min-w-0 flex-1 space-y-1 overflow-hidden">
@@ -131,10 +131,20 @@ const { t } = useI18n();
                 "
                 @click="copyIpAddress('IPv6', lastIp.ipv6)"
               >
+                <span
+                  v-if="lastIp.ipv6"
+                  class="min-w-0 text-balance text-sm font-mono font-medium sm:hidden"
+                >
+                  <template
+                    v-for="(group, index) in lastIp.ipv6.split(':')"
+                    :key="index"
+                  ><template v-if="index">:<wbr /></template>{{ group }}</template>
+                </span>
                 <OverflowTooltipText
                   as="span"
                   :text="lastIp.ipv6 || t('admin.ddns.addressNotDetected')"
                   class="text-sm font-mono font-medium"
+                  :class="{ 'max-sm:hidden': lastIp.ipv6 }"
                 />
               </button>
             </div>
@@ -142,17 +152,17 @@ const { t } = useI18n();
         </div>
 
         <div
-          class="flex min-w-0 flex-wrap items-center gap-4 xl:ml-auto xl:min-w-max xl:flex-nowrap xl:border-l xl:pl-6 2xl:gap-5"
+          class="grid min-w-0 grid-cols-2 items-start gap-x-3 gap-y-4 sm:flex sm:flex-wrap sm:items-center sm:gap-4 xl:ml-auto xl:min-w-max xl:flex-nowrap xl:border-l xl:pl-6 2xl:gap-5"
         >
           <div
-            class="flex min-w-[7.5rem] flex-[1_1_7.5rem] items-center gap-4 lg:flex-none"
+            class="flex min-w-0 sm:min-w-[7.5rem] flex-[1_1_7.5rem] items-center gap-2 sm:gap-4 lg:flex-none"
           >
-            <div class="p-2.5 rounded-xl">
+            <div class="p-1 sm:p-2.5 rounded-xl">
               <Clock class="h-5 w-5" />
             </div>
-            <div class="space-y-1">
+            <div class="min-w-0 space-y-1">
               <p
-                class="whitespace-nowrap text-[10px] uppercase tracking-wider font-semibold text-muted-foreground"
+                class="sm:whitespace-nowrap text-[10px] uppercase tracking-wider font-semibold text-muted-foreground"
               >
                 {{ t("admin.ddns.lastCheck") }}
               </p>
@@ -167,50 +177,50 @@ const { t } = useI18n();
           </div>
 
           <div
-            class="flex min-w-[8.5rem] flex-[1_1_8.5rem] items-center gap-4 lg:flex-none"
+            class="flex min-w-0 sm:min-w-[8.5rem] flex-[1_1_8.5rem] items-center gap-2 sm:gap-4 lg:flex-none"
           >
-            <div class="p-2.5 rounded-xl">
+            <div class="p-1 sm:p-2.5 rounded-xl">
               <RouteIcon class="h-5 w-5" />
             </div>
-            <div class="space-y-1">
+            <div class="min-w-0 space-y-1">
               <p
-                class="whitespace-nowrap text-[10px] uppercase tracking-wider font-semibold text-muted-foreground"
+                class="sm:whitespace-nowrap text-[10px] uppercase tracking-wider font-semibold text-muted-foreground"
               >
                 {{ t("admin.ddns.updateScopeLabel") }}
               </p>
-              <p class="whitespace-nowrap text-sm font-medium">
+              <p class="sm:whitespace-nowrap text-sm font-medium">
                 {{ currentUpdateScopeLabel }}
               </p>
             </div>
           </div>
 
           <div
-            class="flex min-w-[8.5rem] flex-[1_1_8.5rem] items-center gap-4 lg:flex-none"
+            class="flex min-w-0 sm:min-w-[8.5rem] flex-[1_1_8.5rem] items-center gap-2 sm:gap-4 lg:flex-none"
           >
-            <div class="p-2.5 rounded-xl">
+            <div class="p-1 sm:p-2.5 rounded-xl">
               <Network class="h-5 w-5" />
             </div>
-            <div class="space-y-1">
+            <div class="min-w-0 space-y-1">
               <p
-                class="whitespace-nowrap text-[10px] uppercase tracking-wider font-semibold text-muted-foreground"
+                class="sm:whitespace-nowrap text-[10px] uppercase tracking-wider font-semibold text-muted-foreground"
               >
                 {{ t("admin.ddns.ipSourceLabel") }}
               </p>
-              <p class="whitespace-nowrap text-sm font-medium">
+              <p class="sm:whitespace-nowrap text-sm font-medium">
                 {{ currentIpSourceLabel }}
               </p>
             </div>
           </div>
 
           <div
-            class="flex min-w-[9rem] flex-[1_1_10rem] items-center gap-4 lg:flex-none"
+            class="flex min-w-0 sm:min-w-[9rem] flex-[1_1_10rem] items-center gap-2 sm:gap-4 lg:flex-none"
           >
-            <div class="p-2.5 rounded-xl">
+            <div class="p-1 sm:p-2.5 rounded-xl">
               <Cable class="h-5 w-5" />
             </div>
             <div class="min-w-0 max-w-[180px] space-y-1">
               <p
-                class="whitespace-nowrap text-[10px] uppercase tracking-wider font-semibold text-muted-foreground"
+                class="sm:whitespace-nowrap text-[10px] uppercase tracking-wider font-semibold text-muted-foreground"
               >
                 {{ t("admin.ddns.outboundInterface") }}
               </p>

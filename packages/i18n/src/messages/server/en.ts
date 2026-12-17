@@ -1864,6 +1864,19 @@ export const enServer = {
       "{family} address selection: mode {mode}, matched {count}, selected {address} ({reason})",
     interfacePreferredRecoveryDeferred:
       "{family} preferred address {preferred} recovered ({count}/{required} consecutive checks); keeping {current} temporarily to prevent flapping",
+    recovery: {
+      title: "IPv6 recovery",
+      blocked: "Check the recovery interface and network settings.",
+      healthy: "Healthy",
+      checking: "Rechecking",
+      refreshing: "Refreshing IPv6",
+      reconnecting: "Reconnecting",
+      failed: "Recovery failed. Retries stopped.",
+      restored: "Restored",
+      rolledBack: "Rolled back",
+      unknown: "Unconfirmed",
+      alternative: "Address switched",
+    },
     ipv4FailedContinueIpv6:
       "IPv4 detection failed; continuing with IPv6 ({error})",
     ipv4Failed: "IPv4 detection failed ({error})",

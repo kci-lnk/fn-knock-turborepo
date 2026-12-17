@@ -1,3 +1,4 @@
+import { recoveryHint } from "./recovery-hint";
 import { normalizeUpdateProxy } from "./ddns-proxy-model";
 import { ref, type Ref } from "vue";
 import {
@@ -22,6 +23,7 @@ import {
   normalizeUpdateScope,
   type DDNSIpSource,
   type DDNSUpdateScope,
+  type LogEntry,
   type LastCheck,
   type LastIP,
 } from "./model";
@@ -32,6 +34,7 @@ interface UseDDNSStatusOptions {
 
 export function useDDNSStatus({ selectedProvider }: UseDDNSStatusOptions) {
   const updateProxy = ref(normalizeUpdateProxy());
+  const recovery = ref<DDNSStatusPayload["ipv6Recovery"]>();
   const enabled = ref(true);
   const savedProvider = ref("");
   const lastIP = ref<LastIP>({ ipv4: null, ipv6: null, updated_at: null });
@@ -68,6 +71,7 @@ export function useDDNSStatus({ selectedProvider }: UseDDNSStatusOptions) {
     if (options.syncEnabled !== false) {
       enabled.value = status.enabled;
     }
+    recovery.value = status.ipv6Recovery;
     savedProvider.value = status.provider || "";
     if (options.syncProvider !== false) {
       selectedProvider.value = savedProvider.value;
@@ -98,7 +102,25 @@ export function useDDNSStatus({ selectedProvider }: UseDDNSStatusOptions) {
     targetSummaries.value = status.targets || [];
   }
 
+  function getRecoveryAlert(logs: LogEntry[], isFpk: boolean) {
+    if (
+      !enabled.value ||
+      !recovery.value?.interfaces.length ||
+      recovery.value.phase === "blocked"
+    )
+      return;
+    return recoveryHint(
+      isFpk,
+      recovery.value.enabled,
+      logs,
+      targetSummaries.value,
+      Date.now(),
+      updateIntervalMinutes.value,
+    );
+  }
+
   return {
+    getRecoveryAlert,
     updateProxy,
     applyStatus,
     defaultPublicCheckSources,

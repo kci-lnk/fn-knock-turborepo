@@ -9,6 +9,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import FnosConnectWafSetting from "./fnos-settings/FnosConnectWafSetting.vue";
 import { useFnosSettingsController } from "./fnos-settings/useFnosSettingsController";
 
+import { useConfigStore } from "@/store/config";
+
+const configStore = useConfigStore();
 const a11yId = useId();
 const { t } = useI18n();
 const {
@@ -63,6 +66,21 @@ const {
     </CardContent>
 
     <CardContent v-else-if="!isLoading" class="p-0 divide-y">
+      <RouterLink
+        v-if="configStore.isFpkDeployment"
+        to="/system/fnos-ipv6-recovery"
+        class="flex w-full items-center justify-between bg-muted/10 p-6 text-left transition-colors hover:bg-muted/20"
+      >
+        <div class="space-y-1 pr-6">
+          <div class="text-base font-medium">
+            {{ t("admin.ddns.recovery.title") }}
+          </div>
+          <div class="text-sm text-muted-foreground">
+            {{ t("admin.ddns.recovery.entry") }}
+          </div>
+        </div>
+        <ChevronRight class="size-5 shrink-0 text-muted-foreground" />
+      </RouterLink>
       <button
         v-if="canUseFnosCertificateSync"
         type="button"

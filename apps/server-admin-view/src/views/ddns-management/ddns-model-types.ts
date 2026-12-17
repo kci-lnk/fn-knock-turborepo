@@ -1,6 +1,7 @@
 import type {
   DDNSHttpTransport,
   DDNSIpSource,
+  DDNSLogEntry,
   DDNSProviderCapabilities,
   DDNSPublicCheckSourcesPayload,
   DDNSPublicDnsProvider,
@@ -31,11 +32,7 @@ export interface Provider {
   capabilities?: DDNSProviderCapabilities;
 }
 
-export interface LogEntry {
-  time: string;
-  level: "info" | "error" | "warn";
-  message: string;
-}
+export type LogEntry = DDNSLogEntry;
 
 export interface LastIP {
   ipv4: string | null;

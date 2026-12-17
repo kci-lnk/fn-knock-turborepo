@@ -63,6 +63,7 @@ export const useDDNSManagementPage = () => {
   const togglingTargetId = ref("");
   const {
     applyStatus,
+    getRecoveryAlert,
     updateProxy,
     defaultPublicCheckSources,
     enabled,
@@ -516,6 +517,9 @@ export const useDDNSManagementPage = () => {
   });
 
   return {
+    recoveryAlert: computed(() =>
+      getRecoveryAlert(logs.value, configStore.isFpkDeployment),
+    ),
     updateProxy,
     updateProxyDraft,
     configuredNetworkInterface,

@@ -2,6 +2,7 @@ export interface RuntimeRouteAccess {
   canUseSshSecurity: boolean;
   sshSecurityEnabled: boolean;
   canUseSmartConnect: boolean;
+  isFpkDeployment?: boolean;
   canUseFnosCertificateSync: boolean;
   wolEnabled: boolean;
 }
@@ -15,6 +16,12 @@ export const resolveRuntimeCapabilityRedirect = (
   path: string,
   access: RuntimeRouteAccess,
 ): RuntimeRouteRedirect | null => {
+  if (
+    /^\/system\/fnos-ipv6-recovery\/?$/i.test(path) &&
+    !access.isFpkDeployment
+  ) {
+    return { path: "/system" };
+  }
   if (path === "/wol" && !access.wolEnabled) {
     return { path: "/system", query: { tab: "features" } };
   }

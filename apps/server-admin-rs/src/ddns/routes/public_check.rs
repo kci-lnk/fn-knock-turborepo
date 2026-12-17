@@ -266,6 +266,7 @@ pub(super) async fn test_single_public_check_source(
             public_dns_provider,
             network_interface,
             translator,
+            None,
         )
         .await
     } else {
@@ -275,6 +276,7 @@ pub(super) async fn test_single_public_check_source(
             public_dns_provider,
             network_interface,
             translator,
+            None,
         )
         .await
     };
@@ -300,6 +302,7 @@ async fn test_single_public_check_source_via_reqwest(
     public_dns_provider: &str,
     network_interface: Option<&str>,
     translator: &Translator,
+    local: Option<IpAddr>,
 ) -> anyhow::Result<(u16, String)> {
     let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_millis(IP_DETECTION_TIMEOUT_MS))
@@ -312,10 +315,17 @@ async fn test_single_public_check_source_via_reqwest(
             public_dns_provider,
             version,
             Some(interface.as_str()),
+            local,
             translator,
         )?);
     }
-    if !interface.is_empty() && !interface.starts_with(DOCKER_HOST_INTERFACE_PREFIX) {
+    if let Some(addr) = local {
+        #[cfg(target_os = "linux")]
+        {
+            builder = builder.interface(&interface);
+        }
+        builder = builder.local_address(addr);
+    } else if !interface.is_empty() && !interface.starts_with(DOCKER_HOST_INTERFACE_PREFIX) {
         let local_address = first_selectable_interface_ip(&interface, version, translator)?
             .ok_or_else(|| {
                 anyhow::anyhow!(ddns_text(
@@ -355,13 +365,14 @@ async fn test_single_public_check_source_via_curl(
     public_dns_provider: &str,
     network_interface: Option<&str>,
     translator: &Translator,
+    local: Option<IpAddr>,
 ) -> anyhow::Result<(u16, String)> {
     let public_dns_provider = normalize_public_dns_provider(Some(public_dns_provider));
     if public_dns_provider == "none" {
         let (status, body, _) = run_curl_public_check_request(
             url,
             version,
-            network_interface,
+            (network_interface, local),
             translator,
             &[],
             true,
@@ -371,8 +382,13 @@ async fn test_single_public_check_source_via_curl(
         return Ok((status, body));
     }
 
-    let resolver =
-        build_public_dns_resolver(public_dns_provider, version, network_interface, translator)?;
+    let resolver = build_public_dns_resolver(
+        public_dns_provider,
+        version,
+        network_interface,
+        local,
+        translator,
+    )?;
     let deadline = tokio_time::Instant::now() + Duration::from_millis(IP_DETECTION_TIMEOUT_MS);
     let mut current_url = url.to_string();
     for redirect_count in 0..=20 {
@@ -386,7 +402,7 @@ async fn test_single_public_check_source_via_curl(
         let (status, body, redirect_url) = run_curl_public_check_request(
             &current_url,
             version,
-            network_interface,
+            (network_interface, local),
             translator,
             &resolve_entries,
             false,
@@ -445,7 +461,7 @@ where
 async fn run_curl_public_check_request(
     url: &str,
     version: u8,
-    network_interface: Option<&str>,
+    (network_interface, local): (Option<&str>, Option<IpAddr>),
     translator: &Translator,
     resolve_entries: &[String],
     follow_redirects: bool,
@@ -469,7 +485,11 @@ async fn run_curl_public_check_request(
     let interface = normalize_network_interface(network_interface);
     if !interface.is_empty() && !interface.starts_with(DOCKER_HOST_INTERFACE_PREFIX) {
         ensure_ddns_network_interface_exists(&interface, translator)?;
-        super::curl_transport::bind_network_interface(&mut command, &interface);
+        if let Some(addr) = local {
+            super::curl_transport::bind_network_interface(&mut command, &addr.to_string());
+        } else {
+            super::curl_transport::bind_network_interface(&mut command, &interface);
+        }
     }
     for entry in resolve_entries {
         command.arg("--resolve").arg(entry);
@@ -597,16 +617,21 @@ fn build_public_dns_resolver(
     provider: &str,
     version: u8,
     network_interface: Option<&str>,
+    local: Option<IpAddr>,
     translator: &Translator,
 ) -> anyhow::Result<PublicDnsResolver> {
     let interface = normalize_network_interface(network_interface);
     let should_bind = !interface.is_empty() && !interface.starts_with(DOCKER_HOST_INTERFACE_PREFIX);
-    let local_ipv4 = if should_bind {
+    let local_ipv4 = if local.is_some_and(|ip| ip.is_ipv4()) {
+        local
+    } else if should_bind {
         first_selectable_interface_ip(&interface, 4, translator)?
     } else {
         None
     };
-    let local_ipv6 = if should_bind {
+    let local_ipv6 = if local.is_some_and(|ip| ip.is_ipv6()) {
+        local
+    } else if should_bind {
         first_selectable_interface_ip(&interface, 6, translator)?
     } else {
         None
@@ -764,6 +789,87 @@ pub(super) fn first_interface_ip_from_option(item: &Value, version: u8) -> Optio
                 .and_then(Value::as_str)
                 .and_then(|value| value.parse::<IpAddr>().ok())
         })
+}
+
+// Retry only an actual IPv6 lookup failure. The alternate source is never
+// published directly: the user's configured service must report the address.
+pub(super) async fn retry_public_ipv6(
+    settings: &Value,
+    sources: &Value,
+    interface: &str,
+    local: IpAddr,
+    tr: &Translator,
+) -> Option<String> {
+    let mut requests = JoinSet::new();
+    for url in public_check_source_urls(sources, "ipv6") {
+        let transport = normalize_http_transport(settings.get("httpTransport"));
+        let dns = settings["publicDnsProvider"]
+            .as_str()
+            .unwrap_or(DEFAULT_PUBLIC_DNS_PROVIDER)
+            .to_owned();
+        let tr = tr.clone();
+        let interface = interface.to_owned();
+        requests.spawn(async move {
+            let result = if transport == "node" {
+                test_single_public_check_source_via_reqwest(
+                    &url,
+                    6,
+                    &dns,
+                    Some(&interface),
+                    &tr,
+                    Some(local),
+                )
+                .await
+            } else {
+                test_single_public_check_source_via_curl(
+                    &url,
+                    6,
+                    &dns,
+                    Some(&interface),
+                    &tr,
+                    Some(local),
+                )
+                .await
+            };
+            let (status, body) = result.ok()?;
+            let parsed = public_check_result_from_response(&url, "ipv6", 6, status, &body, &tr);
+            parsed["ip"].as_str().map(str::to_owned)
+        });
+    }
+    while let Some(result) = requests.join_next().await {
+        if let Ok(Some(ip)) = result {
+            return Some(ip);
+        }
+    }
+    None
+}
+
+pub(super) fn interface_ips(item: &Value, version: u8) -> Vec<IpAddr> {
+    let family = if version == 4 { "ipv4" } else { "ipv6" };
+    let mut rows = item["addresses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| {
+            a["family"] == family
+                && ["tentative", "dadFailed", "deprecated"]
+                    .iter()
+                    .all(|k| a[*k] != true)
+        })
+        .filter_map(|a| {
+            let ip = a["address"].as_str()?.parse::<IpAddr>().ok()?;
+            if ip.is_ipv4() != (version == 4) {
+                return None;
+            }
+            let priority = match ip {
+                IpAddr::V6(v) => (!is_global_ipv6(v), a["temporary"] == true),
+                _ => (false, false),
+            };
+            Some((priority, ip))
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|(priority, _)| *priority);
+    rows.into_iter().map(|(_, ip)| ip).collect()
 }
 
 fn public_check_result_from_response(

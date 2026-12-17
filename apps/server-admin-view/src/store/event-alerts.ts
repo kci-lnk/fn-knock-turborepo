@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { EventCenterAPI } from "@/lib/api/events";
+import { EventFeedAPI } from "@/lib/api/event-feed";
 
 export const useEventAlertsStore = defineStore("event-alerts", () => {
   const hasCriticalEvents = ref(false);
@@ -9,7 +9,7 @@ export const useEventAlertsStore = defineStore("event-alerts", () => {
   async function refresh(signal?: AbortSignal) {
     const id = ++requestId;
     try {
-      const result = await EventCenterAPI.getEvents(
+      const result = await EventFeedAPI.getEvents(
         {
           page: 1,
           limit: "1",

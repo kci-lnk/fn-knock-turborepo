@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, expect, it, vi } from "vitest";
 const getEvents = vi.hoisted(() => vi.fn());
-vi.mock("../src/lib/api/events", () => ({ EventCenterAPI: { getEvents } }));
+vi.mock("../src/lib/api/event-feed", () => ({ EventFeedAPI: { getEvents } }));
 import { useEventAlertsStore } from "../src/store/event-alerts";
 beforeEach(() => {
   setActivePinia(createPinia());

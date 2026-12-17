@@ -24,7 +24,11 @@ const keysIn = (text: string) =>
 
 describe("webhook detail variable catalogue", () => {
   it("covers every event and common detail without duplicate keys", () => {
-    const branches = [...source.matchAll(/^ {8}("FN_EVENT_[\s\S]*?) => \{/gmu)];
+    const branches = [
+      ...source.matchAll(
+        /^ {8}("FN_EVENT_[A-Z0-9_]+"(?:\s*\|\s*"FN_EVENT_[A-Z0-9_]+")*) => \{/gmu,
+      ),
+    ];
     const expected = branches.flatMap((branch, index) => {
       const end =
         branches[index + 1]?.index ??

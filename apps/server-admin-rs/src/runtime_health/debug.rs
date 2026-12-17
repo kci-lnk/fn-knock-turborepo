@@ -464,6 +464,14 @@ pub(crate) async fn refresh_memory(State(state): State<AppState>) -> Response {
 
 use axum::response::IntoResponse;
 
+pub(crate) fn capture_auth_pressure(state: &AppState) {
+    state
+        .runtime_health
+        .inner
+        .debug
+        .start_capture(state, "auth_handler_timeout");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -649,12 +657,4 @@ mod tests {
         assert!(controller.report(&state).capture.samples.is_empty());
         cleanup(&state).await;
     }
-}
-
-pub(crate) fn capture_auth_pressure(state: &AppState) {
-    state
-        .runtime_health
-        .inner
-        .debug
-        .start_capture(state, "auth_handler_timeout");
 }

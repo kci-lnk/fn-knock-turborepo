@@ -58,3 +58,85 @@ pub(super) fn renew_session_json_cas_tx(
     }
     Ok(CmdOutput::Int(1))
 }
+
+pub(super) fn initialize_login_mobility_tx(
+    tx: &rusqlite::Transaction<'_>,
+    keys: &[String],
+    argv: &[String],
+) -> RedisResult<CmdOutput> {
+    let session_key = keys
+        .first()
+        .ok_or_else(|| storage_error("login mobility EVAL session key missing"))?;
+    if string_get_tx(tx, session_key)?.is_none() {
+        return Ok(CmdOutput::Int(0));
+    }
+    let binding_key = keys
+        .get(1)
+        .ok_or_else(|| storage_error("login mobility EVAL binding key missing"))?;
+    let timeline_key = keys
+        .get(2)
+        .ok_or_else(|| storage_error("login mobility EVAL timeline key missing"))?;
+    let summary_key = keys
+        .get(3)
+        .ok_or_else(|| storage_error("login mobility EVAL summary key missing"))?;
+    let index_key = keys
+        .get(4)
+        .ok_or_else(|| storage_error("login mobility EVAL index key missing"))?;
+    let whitelist_owner_key = keys
+        .get(5)
+        .ok_or_else(|| storage_error("login mobility EVAL whitelist owner key missing"))?;
+    let ttl = parse_i64(
+        argv.get(3)
+            .ok_or_else(|| storage_error("login mobility EVAL TTL missing"))?,
+    )?
+    .max(1);
+    for (key, value_index) in [
+        (binding_key, 0_usize),
+        (timeline_key, 1_usize),
+        (summary_key, 2_usize),
+    ] {
+        let value = argv
+            .get(value_index)
+            .ok_or_else(|| storage_error("login mobility EVAL value missing"))?;
+        execute_command_tx(
+            tx,
+            CommandSpec {
+                name: "SETEX".to_string(),
+                args: vec![key.clone(), ttl.to_string(), value.clone()],
+                ignore: false,
+            },
+        )?;
+    }
+    execute_command_tx(
+        tx,
+        CommandSpec {
+            name: "SADD".to_string(),
+            args: vec![index_key.clone(), binding_key.clone()],
+            ignore: false,
+        },
+    )?;
+    execute_command_tx(
+        tx,
+        CommandSpec {
+            name: "EXPIRE".to_string(),
+            args: vec![index_key.clone(), ttl.to_string()],
+            ignore: false,
+        },
+    )?;
+    let session_id = argv
+        .get(4)
+        .ok_or_else(|| storage_error("login mobility EVAL session ID missing"))?;
+    execute_command_tx(
+        tx,
+        CommandSpec {
+            name: "SETEX".to_string(),
+            args: vec![
+                whitelist_owner_key.clone(),
+                ttl.to_string(),
+                session_id.clone(),
+            ],
+            ignore: false,
+        },
+    )?;
+    Ok(CmdOutput::Int(1))
+}

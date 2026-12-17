@@ -17,7 +17,7 @@ vi.mock("../src/lib/api/ddns", () => ({
   DDNSAPI: { getStatus: apiMocks.getDdnsStatus },
 }));
 
-vi.mock("../src/lib/api/security", () => ({
+vi.mock("../src/lib/api/security-overview", () => ({
   SecurityAPI: { getOverview: apiMocks.getOverview },
 }));
 
@@ -61,9 +61,7 @@ describe("useDashboardData range refresh", () => {
     }> = [];
     apiMocks.getStats.mockImplementation(
       (rangeSec: number, _options: undefined, signal: AbortSignal) =>
-        new Promise((resolve) =>
-          requests.push({ rangeSec, resolve, signal }),
-        ),
+        new Promise((resolve) => requests.push({ rangeSec, resolve, signal })),
     );
 
     let dashboardData!: ReturnType<typeof useDashboardData>;

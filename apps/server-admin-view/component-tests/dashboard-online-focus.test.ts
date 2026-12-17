@@ -30,7 +30,7 @@ vi.mock("../src/lib/api/dashboard", () => ({
     })),
   },
 }));
-vi.mock("../src/lib/api/security", () => ({
+vi.mock("../src/lib/api/security-overview", () => ({
   SecurityAPI: {
     getOverview: vi.fn(async () => ({
       totals: {},

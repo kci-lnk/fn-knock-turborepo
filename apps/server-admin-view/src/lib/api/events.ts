@@ -7,20 +7,14 @@ import type {
   NotificationRuleListPayload,
   NotificationTriggerListPayload,
   NotificationTriggerStatus,
-  SystemEventLevel,
-  SystemEventSource,
-  SystemEventType,
 } from "../../types";
 import type {
   components as ApiContractComponents,
   operations as ApiContractOperations,
 } from "@fn-knock/api-contract";
 import { apiClient } from "./client";
+import { EventFeedAPI } from "./event-feed";
 
-type GetEventsOperation = ApiContractOperations["get_api_admin_events"];
-type GetEventsQuery = NonNullable<GetEventsOperation["parameters"]["query"]>;
-type GetEventsResponse =
-  GetEventsOperation["responses"][200]["content"]["application/json"];
 type DeleteEventsOperation = ApiContractOperations["delete_api_admin_events"];
 type DeleteEventsBody =
   DeleteEventsOperation["requestBody"]["content"]["application/json"];
@@ -71,34 +65,7 @@ export type {
 } from "../../types";
 
 export const EventCenterAPI = {
-  async getEvents(
-    params: {
-      page: number;
-      limit: string;
-      search: string;
-      type?: SystemEventType | "all";
-      level?: SystemEventLevel | "all";
-      source?: SystemEventSource | "all";
-      traceId?: string;
-    },
-    signal?: AbortSignal,
-  ): Promise<GetEventsResponse> {
-    const query = {
-      page: params.page,
-      limit: params.limit,
-      search: params.search,
-      type: params.type && params.type !== "all" ? params.type : undefined,
-      level: params.level && params.level !== "all" ? params.level : undefined,
-      source:
-        params.source && params.source !== "all" ? params.source : undefined,
-      trace_id: params.traceId?.trim() || undefined,
-    } satisfies GetEventsQuery;
-    const res = await apiClient.get("/events", {
-      params: query,
-      signal,
-    });
-    return res.data;
-  },
+  ...EventFeedAPI,
   async deleteEvents(ids: string[]): Promise<DeleteEventsResponse> {
     const body = { ids } satisfies DeleteEventsBody;
     const res = await apiClient.delete("/events", { data: body });

@@ -119,7 +119,10 @@ describe("system event and login backoff API contract", () => {
     assert.match(types, /SystemEventSchemas\["SystemEventData"\]/u);
     assert.doesNotMatch(types, /export interface SystemEventRecord/u);
     assert.match(eventApi, /operations as ApiContractOperations/u);
-    assert.match(eventApi, /satisfies GetEventsQuery/u);
+    assert.match(
+      readSource("../src/lib/api/event-feed.ts"),
+      /satisfies GetEventsQuery/u,
+    );
     assert.match(eventApi, /satisfies DeleteEventsBody/u);
     assert.match(backoffApi, /\["LoginBackoffData"\]/u);
     assert.match(backoffApi, /satisfies BackoffStatusQuery/u);

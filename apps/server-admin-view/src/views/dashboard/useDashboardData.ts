@@ -4,7 +4,7 @@ import { useAsyncAction } from "@admin-shared/composables/useAsyncAction";
 import { useDelayedLoading } from "@admin-shared/composables/useDelayedLoading";
 import { DashboardAPI } from "../../lib/api/dashboard";
 import { DDNSAPI, type DDNSStatusPayload } from "../../lib/api/ddns";
-import { SecurityAPI } from "../../lib/api/security";
+import { SecurityAPI } from "../../lib/api/security-overview";
 import type { DashboardStats, ThreatOverview } from "../../types";
 import { createVisibilityPoller } from "@/composables/useVisibilityPolling";
 

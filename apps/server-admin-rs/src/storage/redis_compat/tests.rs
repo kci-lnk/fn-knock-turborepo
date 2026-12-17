@@ -12,6 +12,7 @@ mod auth_reads;
 mod collections;
 mod migrations;
 mod operations;
+mod session_migration;
 mod stream_commands;
 mod streams_tail;
 mod transactions;

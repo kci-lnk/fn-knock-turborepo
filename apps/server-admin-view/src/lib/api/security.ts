@@ -5,7 +5,6 @@ import type {
   SSHSecurityDetails,
   SSHSecurityFirewallClearResult,
   SSHSecurityFirewallSyncResult,
-  ThreatOverview,
 } from "../../types";
 import type {
   components as ApiContractComponents,
@@ -58,9 +57,6 @@ export type GeneralBlacklistMutationResult =
 export type GeneralBlacklistStatus =
   SecuritySchemas["GeneralBlacklistStatusData"];
 
-type SecurityOverviewQuery = NonNullable<
-  ApiContractOperations["get_api_admin_security_overview"]["parameters"]["query"]
->;
 type ScannerSettingsUpdate = SecuritySchemas["ScannerSettingsUpdateData"];
 type ScannerPathWhitelistUpdate =
   SecuritySchemas["ScannerPathWhitelistUpdateData"];
@@ -74,19 +70,7 @@ type GeneralBlacklistQuery = NonNullable<
   ApiContractOperations["get_api_admin_general_blacklist"]["parameters"]["query"]
 >;
 
-export const SecurityAPI = {
-  async getOverview(
-    rangeSec: number,
-    signal?: AbortSignal,
-  ): Promise<ThreatOverview> {
-    const params = { rangeSec } satisfies SecurityOverviewQuery;
-    const res = await apiClient.get("/security/overview", {
-      params,
-      signal,
-    });
-    return res.data.data;
-  },
-};
+export { SecurityAPI } from "./security-overview";
 
 export const ScannerAPI = {
   async getSettings(): Promise<ScannerSettings> {

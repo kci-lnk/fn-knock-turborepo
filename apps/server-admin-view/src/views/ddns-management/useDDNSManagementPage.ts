@@ -111,53 +111,24 @@ export const useDDNSManagementPage = () => {
     updateIntervalMinutes,
   });
 
+  const showActionError = (error: unknown, title: string) => {
+    toast.error(title, { description: extractErrorMessage(error, title) });
+  };
   const { isPending: isTesting, run: runTestUpdate } = useAsyncAction({
-    onError: (error) => {
-      toast.error(t("admin.ddns.updateFailed"), {
-        description: extractErrorMessage(error, t("admin.ddns.updateFailed")),
-      });
-    },
+    onError: (error) => showActionError(error, t("admin.ddns.updateFailed")),
   });
   const { isPending: isSavingTarget, run: runSaveTarget } = useAsyncAction({
     rethrow: true,
-    onError: (error) => {
-      toast.error(t("admin.ddns.saveTargetFailed"), {
-        description: extractErrorMessage(
-          error,
-          t("admin.ddns.saveTargetFailed"),
-        ),
-      });
-    },
+    onError: (error) => showActionError(error, t("admin.ddns.saveTargetFailed")),
   });
   const { run: runDeleteTarget } = useAsyncAction({
-    onError: (error) => {
-      toast.error(t("admin.ddns.deleteTargetFailed"), {
-        description: extractErrorMessage(
-          error,
-          t("admin.ddns.deleteTargetFailed"),
-        ),
-      });
-    },
+    onError: (error) => showActionError(error, t("admin.ddns.deleteTargetFailed")),
   });
   const { run: runToggleTarget } = useAsyncAction({
-    onError: (error) => {
-      toast.error(t("admin.ddns.toggleTargetFailed"), {
-        description: extractErrorMessage(
-          error,
-          t("admin.ddns.toggleTargetFailed"),
-        ),
-      });
-    },
+    onError: (error) => showActionError(error, t("admin.ddns.toggleTargetFailed")),
   });
   const { run: runTestTarget } = useAsyncAction({
-    onError: (error) => {
-      toast.error(t("admin.ddns.testTargetFailed"), {
-        description: extractErrorMessage(
-          error,
-          t("admin.ddns.testTargetFailed"),
-        ),
-      });
-    },
+    onError: (error) => showActionError(error, t("admin.ddns.testTargetFailed")),
   });
 
   const {

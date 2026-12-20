@@ -6152,6 +6152,8 @@ export const koKRAdmin = {
     },
   },
   ddns: {
+    ipv6ListenWarning: "IPv6 수신이 꺼져 있어 DDNS를 통한 접속이 실패할 수 있습니다",
+    ipv6ListenAction: "fnOS 앱 센터 → 敲门knock Lite → 앱 설정에서 “监听 IPv6 网络”을 선택하고 저장하세요. 활성화하기 전에는 DNS가 정상이어도 IPv6로 프록시에 연결할 수 없습니다.",
     updateProxyTest: "프록시 테스트",
     updateProxyTesting: "프록시 테스트 중…",
     updateProxyTestSuccess: "프록시 연결 성공 ({ms}ms)",

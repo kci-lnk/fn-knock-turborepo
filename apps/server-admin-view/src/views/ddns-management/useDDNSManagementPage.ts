@@ -517,6 +517,11 @@ export const useDDNSManagementPage = () => {
   });
 
   return {
+    showIPv6ListenWarning: computed(
+      () =>
+        configStore.isFpkLiteDeployment &&
+        configStore.capabilities?.ipv6_listen_enabled === false,
+    ),
     recoveryAlert: computed(() =>
       getRecoveryAlert(logs.value, configStore.isFpkDeployment),
     ),

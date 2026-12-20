@@ -7,6 +7,22 @@
         "helpText": "修改后会写入环境变量并自动重启。非 Root 版本仅允许 1024-65535，且各端口不能重复。"
       },
       {
+        "type": "checkbox",
+        "field": "wizard_listen_ipv6",
+        "label": "网络设置",
+        "initValue": [],
+        "options": [
+          {
+            "label": "监听 IPv6 网络",
+            "value": "1"
+          }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "建议勾选「监听 IPv6 网络」。未开启时，代理仅监听 IPv4，通过 DDNS 域名使用 IPv6 访问服务时可能无法连接。"
+      },
+      {
         "type": "text",
         "field": "wizard_backend_port",
         "label": "管理后端端口 (BACKEND_PORT)",

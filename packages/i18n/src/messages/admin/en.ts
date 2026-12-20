@@ -6209,6 +6209,8 @@ export const enAdmin = {
     },
   },
   ddns: {
+    ipv6ListenWarning: "IPv6 listening is off. Access via DDNS may fail.",
+    ipv6ListenAction: "In fnOS App Center → 敲门knock Lite → App Settings, select “监听 IPv6 网络” and save. Until then, IPv6 clients cannot reach the proxy even if DNS resolves correctly.",
     updateProxyTest: "Test proxy",
     updateProxyTesting: "Testing proxy…",
     updateProxyTestSuccess: "Proxy connected ({ms} ms)",

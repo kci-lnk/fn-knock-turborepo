@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Settings2 } from "lucide-vue-next";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Settings2, TriangleAlert } from "lucide-vue-next";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import DocsLinkButton from "@/components/DocsLinkButton.vue";
@@ -19,6 +20,7 @@ import type { DDNSManagementPageController } from "./useDDNSManagementPage";
 const props = defineProps<{ controller: DDNSManagementPageController }>();
 const {
   recoveryAlert,
+  showIPv6ListenWarning,
   updateProxy,
   updateProxyDraft,
   configuredNetworkInterface,
@@ -144,7 +146,7 @@ const {
 
 <template>
   <div v-if="isInitialized && !isLoading" class="space-y-3">
-    <div class="flex items-center justify-between">
+    <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-2">
         <h2 class="text-xl font-semibold">{{ t("admin.ddns.title") }}</h2>
         <Button
@@ -159,7 +161,7 @@ const {
         </Button>
         <DocsLinkButton :href="docsUrls.guides.ddns" />
       </div>
-      <div class="flex items-center gap-3">
+      <div class="flex w-full items-center justify-between gap-3 sm:w-auto">
         <span class="text-sm text-muted-foreground">{{
           enabled ? t("admin.ddns.enabled") : t("admin.ddns.disabled")
         }}</span>
@@ -171,6 +173,27 @@ const {
         />
       </div>
     </div>
+
+    <Alert
+      v-if="showIPv6ListenWarning"
+      class="flex items-start gap-3 border-red-400 border-l-4 border-l-red-600 bg-red-50 p-4 text-red-950 dark:border-red-800 dark:border-l-red-500 dark:bg-red-950/50 dark:text-red-100"
+    >
+      <div
+        class="flex size-9 shrink-0 items-center justify-center rounded-full bg-red-600 text-white"
+      >
+        <TriangleAlert class="size-5" aria-hidden="true" />
+      </div>
+      <div class="space-y-1">
+        <AlertTitle class="line-clamp-none text-base font-bold">
+          {{ t("admin.ddns.ipv6ListenWarning") }}
+        </AlertTitle>
+        <AlertDescription
+          class="block leading-relaxed text-red-900 dark:text-red-200"
+        >
+          {{ t("admin.ddns.ipv6ListenAction") }}
+        </AlertDescription>
+      </div>
+    </Alert>
 
     <DDNSStatusCard
       :copy-ip-address="copyIpAddress"

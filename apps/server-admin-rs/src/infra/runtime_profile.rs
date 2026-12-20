@@ -23,6 +23,7 @@ pub struct RuntimeCapabilities {
     pub system_clock_sync_available: bool,
     pub self_update_available: bool,
     pub deep_monitor_available: bool,
+    pub ipv6_listen_enabled: bool,
     pub auto_https_available: bool,
     pub fnos_network_tuning_available: bool,
     pub fnos_connect_waf_available: bool,
@@ -60,6 +61,7 @@ pub fn get_runtime_capabilities(profile: &RuntimeProfile) -> RuntimeCapabilities
             system_clock_sync_available: false,
             self_update_available: false,
             deep_monitor_available: true,
+            ipv6_listen_enabled: true,
             auto_https_available: true,
             fnos_network_tuning_available: false,
             fnos_connect_waf_available: false,
@@ -82,6 +84,7 @@ pub fn get_runtime_capabilities(profile: &RuntimeProfile) -> RuntimeCapabilities
             system_clock_sync_available: false,
             self_update_available: false,
             deep_monitor_available: true,
+            ipv6_listen_enabled: true,
             auto_https_available: true,
             fnos_network_tuning_available: false,
             fnos_connect_waf_available: false,
@@ -115,6 +118,8 @@ pub fn get_runtime_capabilities(profile: &RuntimeProfile) -> RuntimeCapabilities
         system_clock_sync_available: host_runtime_available,
         self_update_available: profile.deployment_target == "fpk",
         deep_monitor_available: true,
+        ipv6_listen_enabled: !is_fpk_lite
+            || std::env::var("FN_KNOCK_LISTEN_IPV6").as_deref() == Ok("1"),
         auto_https_available: !is_fpk_lite
             && profile.deployment_target != "docker"
             && profile.deployment_target != "openwrt"

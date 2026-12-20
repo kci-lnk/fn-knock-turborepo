@@ -6190,6 +6190,8 @@ export const jaJPAdmin = {
     },
   },
   ddns: {
+    ipv6ListenWarning: "IPv6 の待ち受けが無効のため、DDNS 経由で接続できない場合があります",
+    ipv6ListenAction: "fnOS アプリセンター → 敲门knock Lite → アプリ設定で「监听 IPv6 网络」にチェックを入れて保存してください。無効のままでは、名前解決に成功しても IPv6 でプロキシに接続できません。",
     updateProxyTest: "プロキシをテスト",
     updateProxyTesting: "プロキシをテスト中…",
     updateProxyTestSuccess: "プロキシ接続成功（{ms} ミリ秒）",

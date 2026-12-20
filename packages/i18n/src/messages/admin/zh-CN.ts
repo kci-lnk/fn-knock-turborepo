@@ -5766,6 +5766,8 @@ export const zhCNAdmin = {
     },
   },
   ddns: {
+    ipv6ListenWarning: "未开启 IPv6 监听，通过 DDNS 访问服务可能失败",
+    ipv6ListenAction: "请前往飞牛应用中心 → 敲门knock Lite → 应用设置，勾选「监听 IPv6 网络」并保存。即使 DDNS 解析正常，未开启时也无法通过 IPv6 连接代理。",
     updateProxyTest: "测试代理",
     updateProxyTesting: "正在测试代理…",
     updateProxyTestSuccess: "代理连接成功（{ms} 毫秒）",

@@ -435,6 +435,10 @@ load_runtime_ports() {
     GO_REPROXY_PORT="$(resolve_port "GO_REPROXY_PORT" "wizard_go_reproxy_port" "${default_proxy_port}")"
     FN_KNOCK_CLOUDFLARE_INGRESS_PORT="$(resolve_port "FN_KNOCK_CLOUDFLARE_INGRESS_PORT" "wizard_cloudflare_ingress_port" "18999")"
     export FN_KNOCK_CLOUDFLARE_INGRESS_PORT
+    case "${wizard_listen_ipv6:-}" in
+        1|'["1"]'|'[1]') export FN_KNOCK_LISTEN_IPV6=1 ;;
+        *) export FN_KNOCK_LISTEN_IPV6=0 ;;
+    esac
 }
 
 write_runtime_ports_file() {

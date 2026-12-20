@@ -42,6 +42,7 @@ export interface RuntimeCapabilities {
   deep_monitor_available?: boolean;
   auto_https_available?: boolean;
   fnos_network_tuning_available?: boolean;
+  ipv6_listen_enabled?: boolean;
   fnos_connect_waf_available?: boolean;
   shared_root_available: boolean;
   acme_available?: boolean;

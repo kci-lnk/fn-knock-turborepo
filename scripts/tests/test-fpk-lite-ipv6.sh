@@ -14,7 +14,7 @@ for (const name of ["install", "config"]) {
   const steps = JSON.parse(fs.readFileSync(process.argv[2] + "/wizard/" + name));
   const field = steps.flatMap(step => step.items).find(item => item.field === "wizard_listen_ipv6");
   assert.equal(field.type, "checkbox");
-  assert.deepEqual(field.initValue, []);
+  assert.equal(field.initValue, "");
   assert.equal(field.options[0].value, "1");
 }
 JS

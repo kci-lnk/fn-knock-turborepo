@@ -10,7 +10,7 @@
         "type": "checkbox",
         "field": "wizard_listen_ipv6",
         "label": "网络设置",
-        "initValue": [],
+        "initValue": "",
         "options": [
           {
             "label": "监听 IPv6 网络",

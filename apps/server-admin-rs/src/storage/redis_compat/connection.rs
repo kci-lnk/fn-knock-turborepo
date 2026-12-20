@@ -109,11 +109,15 @@ impl ConnectionManager {
                 .storage_stage("connection.busy_timeout")?;
             conn.pragma_update(None, "journal_mode", "WAL")
                 .storage_stage("connection.wal")?;
-            conn.pragma_update(None, "synchronous", "NORMAL")
+            // Publish the upgrade and its completion marker durably before
+            // returning to the normal runtime WAL synchronization policy.
+            conn.pragma_update(None, "synchronous", "FULL")
                 .storage_stage("connection.synchronous")?;
             conn.pragma_update(None, "foreign_keys", "ON")
                 .storage_stage("connection.foreign_keys")?;
             run_schema_migrations(conn, &initialize_path).storage_stage("schema.base")?;
+            conn.pragma_update(None, "synchronous", "NORMAL")
+                .storage_stage("connection.synchronous")?;
             Ok::<(), StorageError>(())
         })
         .await

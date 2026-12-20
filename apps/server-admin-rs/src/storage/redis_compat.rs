@@ -33,6 +33,7 @@ mod persistence;
 pub(crate) use downgrade::export_v2_database;
 mod primitives;
 mod query;
+mod recovery;
 mod schema;
 mod shadow_sync;
 mod transactions;

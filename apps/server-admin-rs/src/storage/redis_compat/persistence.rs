@@ -50,6 +50,9 @@ pub(super) fn run_schema_migration(
             )));
         }
         if checksum == expected_checksum {
+            if migration.version == 3 {
+                recovery::check_installed(conn, path)?;
+            }
             return Ok(());
         }
         if is_legacy_bootstrap_migration(conn, migration, &checksum)? {
@@ -65,14 +68,26 @@ pub(super) fn run_schema_migration(
         )));
     }
 
+    if migration.version == 3 {
+        tracing::info!("starting indexed authentication storage migration");
+        return recovery::upgrade(conn, path, Some(migration), |tx| {
+            apply_migration(tx, migration, &expected_checksum)
+        });
+    }
     if migration.destructive {
-        if migration.version == 3 {
-            verify_sqlite_integrity(conn)?;
-            tracing::info!("starting indexed authentication storage migration");
-        }
         create_migration_backup(conn, path, migration)?;
     }
     let tx = immediate_transaction(conn)?;
+    apply_migration(&tx, migration, &expected_checksum)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn apply_migration(
+    tx: &rusqlite::Transaction<'_>,
+    migration: &SchemaMigration,
+    expected_checksum: &str,
+) -> RedisResult<()> {
     let before = if migration.version == 3 {
         Some(tx.query_row("SELECT (SELECT count(*) FROM kv_strings WHERE key GLOB 'fn_knock:session:*'),
           (SELECT count(*) FROM kv_strings WHERE key GLOB 'fn_knock:auth_mobility:binding:*'),
@@ -123,7 +138,6 @@ pub(super) fn run_schema_migration(
             now_ms()
         ],
     )?;
-    tx.commit()?;
     Ok(())
 }
 
@@ -166,16 +180,13 @@ pub(super) fn checkpoint_wal(conn: &rusqlite::Connection, mode: &str) -> RedisRe
 }
 
 pub(super) fn verify_sqlite_integrity(conn: &rusqlite::Connection) -> RedisResult<()> {
-    let mut statement = conn.prepare("PRAGMA quick_check")?;
-    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-    let results = rows.collect::<Result<Vec<_>, _>>()?;
-    if results.len() == 1 && results[0].eq_ignore_ascii_case("ok") {
+    // SQLite diagnostics may include schema or row contents. Do not echo
+    // them into startup logs or the diagnostics bundle.
+    let result: String = conn.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+    if result.eq_ignore_ascii_case("ok") {
         return Ok(());
     }
-    Err(storage_error(format!(
-        "SQLite integrity check failed: {}",
-        results.join("; ")
-    )))
+    Err(storage_error("SQLite integrity check failed"))
 }
 
 pub(super) fn create_consistent_sqlite_backup(

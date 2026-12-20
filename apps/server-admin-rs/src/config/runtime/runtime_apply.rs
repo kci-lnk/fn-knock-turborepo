@@ -39,6 +39,13 @@ pub(crate) async fn apply_run_type_config(
     _config: &Value,
     _run_type: i64,
 ) -> Result<(), String> {
+    apply_current_run_type_config(state, false).await
+}
+
+pub(super) async fn apply_current_run_type_config(
+    state: &AppState,
+    reuse_boot_host_rules: bool,
+) -> Result<(), String> {
     proxy_config::with_host_mappings_runtime_transaction(state, |state| async move {
         let current_config = state
             .storage
@@ -50,7 +57,13 @@ pub(crate) async fn apply_run_type_config(
             .get("run_type")
             .and_then(Value::as_i64)
             .unwrap_or(3);
-        apply_run_type_config_inner(&state, &current_config, current_run_type, true).await
+        apply_run_type_config_inner(
+            &state,
+            &current_config,
+            current_run_type,
+            reuse_boot_host_rules,
+        )
+        .await
     })
     .await
 }
@@ -60,14 +73,14 @@ pub(crate) async fn apply_run_type_config_with_host_rules_lock(
     config: &Value,
     run_type: i64,
 ) -> Result<(), String> {
-    apply_run_type_config_inner(state, config, run_type, true).await
+    apply_run_type_config_inner(state, config, run_type, false).await
 }
 
 async fn apply_run_type_config_inner(
     state: &AppState,
     config: &Value,
     run_type: i64,
-    host_rules_lock_held: bool,
+    reuse_boot_host_rules: bool,
 ) -> Result<(), String> {
     let protocol_mapping_feature = load_protocol_mapping_feature(state, Some(config))
         .await
@@ -126,14 +139,13 @@ async fn apply_run_type_config_inner(
             "failed to sync gateway visibility runtime during run type apply"
         );
     }
-    if let Err(error) = gateway_settings::sync_gateway_target_runtime_for_config(
-        state,
-        config,
-        false,
-        host_rules_lock_held,
-    )
-    .await
-    {
+    // Both callers hold the same mappings lock. With save_config=false the
+    // target sync ends by publishing this exact config's host rules. On DSM
+    // boot avoid a second durable gateway write if that publication succeeded.
+    let target_sync =
+        gateway_settings::sync_gateway_target_runtime_for_config(state, config, false, true).await;
+    let published = reuse_boot_host_rules && target_sync.is_ok();
+    if let Err(error) = target_sync {
         tracing::warn!(
             %error,
             "failed to sync gateway target runtime during run type apply"
@@ -162,7 +174,7 @@ async fn apply_run_type_config_inner(
                     .map_err(|error| error.to_string()),
                 "flush path rules",
             );
-            sync_host_rules(state, config, host_rules_lock_held).await?;
+            sync_host_rules(state, config, published).await?;
             log_go_status_value_result(
                 state
                     .gateway
@@ -175,7 +187,7 @@ async fn apply_run_type_config_inner(
             return Ok(());
         }
 
-        sync_host_rules(state, config, host_rules_lock_held).await?;
+        sync_host_rules(state, config, published).await?;
         sync_path_rules(state, config).await;
         sync_default_route(state, config).await;
         return Ok(());
@@ -204,7 +216,7 @@ async fn apply_run_type_config_inner(
         if !protocol_mapping_enabled {
             disable_stream_rules(state).await?;
         }
-        sync_host_rules(state, config, host_rules_lock_held).await?;
+        sync_host_rules(state, config, published).await?;
         if protocol_mapping_enabled {
             sync_stream_rules(state, config, &protocol_mapping_feature)
                 .await
@@ -215,7 +227,7 @@ async fn apply_run_type_config_inner(
         return Ok(());
     }
 
-    sync_host_rules(state, config, host_rules_lock_held).await?;
+    sync_host_rules(state, config, published).await?;
     disable_stream_rules(state).await?;
     sync_path_rules(state, config).await;
     sync_default_route(state, config).await;
@@ -244,13 +256,12 @@ pub(super) async fn sync_path_rules(state: &AppState, config: &Value) {
 pub(super) async fn sync_host_rules(
     state: &AppState,
     config: &Value,
-    host_rules_lock_held: bool,
+    already_published: bool,
 ) -> Result<(), String> {
-    if host_rules_lock_held {
-        proxy_config::sync_go_host_rules_for_config_locked(state, config).await
-    } else {
-        proxy_config::sync_current_go_host_rules(state).await
+    if already_published && state.gateway_config_synced() {
+        return Ok(());
     }
+    proxy_config::sync_go_host_rules_for_config_locked(state, config).await
 }
 
 pub(super) fn enabled_stream_mappings(config: &Value) -> impl Iterator<Item = &Value> {

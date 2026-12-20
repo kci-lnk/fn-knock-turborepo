@@ -9,6 +9,29 @@ const SYNC_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
 const SYNC_RETRY_DELAY: Duration = Duration::from_secs(1);
 const SYNC_MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 
+#[derive(Clone, Copy)]
+struct RetryPolicy {
+    base_delay: Duration,
+    synology: bool,
+}
+
+impl RetryPolicy {
+    fn is_transient(self, error: &str) -> bool {
+        is_transient_runtime_error(error) || (self.synology && is_mapping_lease_error(error))
+    }
+}
+
+// An interrupted DSM launch can leave a durable mapping lease valid for
+// 120s. Retry the transaction under its normal lock, never steal the lease.
+pub(super) fn is_mapping_lease_error(error: &str) -> bool {
+    matches!(
+        error.rsplit_once(": ").map_or(error, |(_, cause)| cause),
+        "Host mappings transaction is busy"
+            | "host mappings transaction lease ownership was lost"
+            | "host mappings transaction lease ownership was lost before release"
+    )
+}
+
 pub(super) async fn sync_memory(
     state: &AppState,
     shutdown: &CancellationToken,
@@ -142,7 +165,13 @@ pub(super) async fn sync_boot_runtime(
         "application boot runtime",
         shutdown,
         total_timeout,
-        SYNC_ATTEMPT_TIMEOUT,
+        // The whole sequence includes multiple durable writes. A short
+        // per-attempt limit can repeatedly discard progress on a cold NAS.
+        if state.settings.runtime_target == "synology" {
+            Duration::from_secs(90)
+        } else {
+            SYNC_ATTEMPT_TIMEOUT
+        },
         SYNC_RETRY_DELAY,
         |_| {
             let state = state.clone();
@@ -173,12 +202,16 @@ where
         "gateway_sync_pending",
         Map::from_iter([("operation".to_string(), json!(operation_name))]),
     );
+    let policy = RetryPolicy {
+        base_delay: retry_delay,
+        synology: state.settings.runtime_target == "synology",
+    };
     let result = retry_operation_with_observer(
         operation_name,
         shutdown,
         total_timeout,
         attempt_timeout,
-        retry_delay,
+        policy,
         |attempt, retry_delay, error| {
             state.runtime_health.operational_log(
                 "WARN",
@@ -191,7 +224,7 @@ where
                     ("retry_delay_ms".to_string(), json!(retry_delay.as_millis())),
                     (
                         "failure_class".to_string(),
-                        json!(startup_failure_class(error)),
+                        json!(startup_failure_class(error, policy)),
                     ),
                 ]),
             );
@@ -216,7 +249,7 @@ where
                 ("operation".to_string(), json!(operation_name)),
                 (
                     "failure_class".to_string(),
-                    json!(startup_failure_class(error)),
+                    json!(startup_failure_class(error, policy)),
                 ),
             ]),
         ),
@@ -242,7 +275,10 @@ where
         shutdown,
         total_timeout,
         attempt_timeout,
-        retry_delay,
+        RetryPolicy {
+            base_delay: retry_delay,
+            synology: false,
+        },
         |_, _, _| {},
         operation,
     )
@@ -254,7 +290,7 @@ async fn retry_operation_with_observer<F, Fut, O>(
     shutdown: &CancellationToken,
     total_timeout: Duration,
     attempt_timeout: Duration,
-    retry_delay: Duration,
+    policy: RetryPolicy,
     mut on_retry: O,
     mut operation: F,
 ) -> Result<(), String>
@@ -290,10 +326,10 @@ where
         };
         let error = match result {
             Ok(()) => return Ok(()),
-            Err(error) if !is_transient_runtime_error(&error) => return Err(error),
+            Err(error) if !policy.is_transient(&error) => return Err(error),
             Err(error) => error,
         };
-        let current_retry_delay = retry_delay_for_attempt(retry_delay, attempts);
+        let current_retry_delay = retry_delay_for_attempt(policy.base_delay, attempts);
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining <= current_retry_delay {
             return Err(format!(
@@ -315,8 +351,8 @@ where
     }
 }
 
-fn startup_failure_class(error: &str) -> &'static str {
-    if is_transient_runtime_error(error) {
+fn startup_failure_class(error: &str, policy: RetryPolicy) -> &'static str {
+    if policy.is_transient(error) {
         "transient_gateway"
     } else if error.eq_ignore_ascii_case("startup cancelled") {
         "cancelled"
@@ -339,6 +375,37 @@ mod tests {
     };
 
     use super::*;
+
+    #[tokio::test]
+    async fn synology_retries_mapping_lease_contention_in_place() {
+        for synology in [false, true] {
+            let attempts = AtomicUsize::new(0);
+            let result = retry_operation_with_observer(
+                "application boot runtime",
+                &CancellationToken::new(),
+                Duration::from_secs(1),
+                Duration::from_millis(50),
+                RetryPolicy {
+                    base_delay: Duration::from_millis(1),
+                    synology,
+                },
+                |_, _, _| {},
+                |_| async {
+                    match attempts.fetch_add(1, Ordering::SeqCst) {
+                        0 => Err("Host mappings transaction is busy".into()),
+                        1 => Err("host mappings transaction lease ownership was lost".into()),
+                        _ => Ok(()),
+                    }
+                },
+            )
+            .await;
+            assert_eq!(result.is_ok(), synology);
+            assert_eq!(
+                attempts.load(Ordering::SeqCst),
+                if synology { 3 } else { 1 }
+            );
+        }
+    }
 
     #[tokio::test]
     async fn transient_sync_is_retried() {

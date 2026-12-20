@@ -7,6 +7,15 @@ impl Store {
     }
 
     pub async fn connect(sqlite_path: impl AsRef<Path>) -> crate::storage::StorageResult<Self> {
+        Self::connect_for_runtime(sqlite_path, "").await
+    }
+
+    pub(crate) async fn connect_for_runtime(
+        sqlite_path: impl AsRef<Path>,
+        runtime_target: &str,
+    ) -> crate::storage::StorageResult<Self> {
+        let incremental = runtime_target == "synology";
+        let started = std::time::Instant::now();
         let path = sqlite_path.as_ref().to_path_buf();
         let manager = ConnectionManager::open(&path)
             .await
@@ -146,6 +155,7 @@ impl Store {
             typed_whitelist_runtime_shadow: ShadowTracker::new("legacy_primary_shadow"),
             typed_wol_cooldown_shadow: ShadowTracker::new("legacy_primary_shadow"),
         };
+        let schema_done = std::time::Instant::now();
         store
             .typed
             .typed_docker_admin
@@ -158,10 +168,12 @@ impl Store {
             .rebuild_from_legacy()
             .await
             .storage_stage("rebuild.typed_event_dedupe")?;
+        let events_start = std::time::Instant::now();
         store
-            .rebuild_typed_system_events_from_legacy()
+            .sync_typed_system_events(incremental)
             .await
             .storage_stage("rebuild.rebuild_typed_system_events_from_legacy")?;
+        let events_ms = events_start.elapsed().as_millis();
         store
             .typed
             .typed_fnos_share
@@ -196,10 +208,12 @@ impl Store {
             .rebuild_typed_notification_documents_from_legacy()
             .await
             .storage_stage("rebuild.rebuild_typed_notification_documents_from_legacy")?;
+        let history_start = std::time::Instant::now();
         store
-            .rebuild_typed_notification_history_from_legacy()
+            .sync_typed_notification_history(incremental)
             .await
             .storage_stage("rebuild.rebuild_typed_notification_history_from_legacy")?;
+        let history_ms = history_start.elapsed().as_millis();
         store
             .typed
             .typed_passkey_runtime
@@ -238,6 +252,15 @@ impl Store {
             .refresh_config_snapshot()
             .await
             .storage_stage("config.load")?;
+        if incremental {
+            tracing::info!(
+                schema_ms = schema_done.duration_since(started).as_millis() as u64,
+                events_ms = events_ms as u64,
+                history_ms = history_ms as u64,
+                total_ms = started.elapsed().as_millis() as u64,
+                "Synology storage initialization complete"
+            );
+        }
         Ok(store)
     }
 

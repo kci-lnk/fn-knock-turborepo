@@ -13,10 +13,10 @@ READINESS_MARKER="${PKGVAR}/runtime.ready"
 RUNTIME_PID_DIR="${PKGVAR}/runtime/pids"
 GATEWAY_PID_FILE="${RUNTIME_PID_DIR}/gateway.pid"
 MANAGEMENT_PID_FILE="${RUNTIME_PID_DIR}/management.pid"
-START_TIMEOUT_SECONDS="${FN_KNOCK_START_TIMEOUT_SECONDS:-${FN_KNOCK_SYNOLOGY_START_TIMEOUT_SECONDS:-300}}"
+START_TIMEOUT_SECONDS="${FN_KNOCK_START_TIMEOUT_SECONDS:-${FN_KNOCK_SYNOLOGY_START_TIMEOUT_SECONDS:-600}}"
 STOP_TIMEOUT_SECONDS="${FN_KNOCK_STOP_TIMEOUT_SECONDS:-${FN_KNOCK_SYNOLOGY_STOP_TIMEOUT_SECONDS:-75}}"
 FORCE_KILL_TIMEOUT_SECONDS="${FN_KNOCK_FORCE_KILL_TIMEOUT_SECONDS:-${FN_KNOCK_SYNOLOGY_FORCE_KILL_TIMEOUT_SECONDS:-10}}"
-LAUNCH_TRANSITION_TIMEOUT_SECONDS="${FN_KNOCK_LAUNCH_TRANSITION_TIMEOUT_SECONDS:-5}"
+LAUNCH_TRANSITION_TIMEOUT_SECONDS="${FN_KNOCK_LAUNCH_TRANSITION_TIMEOUT_SECONDS:-30}"
 
 is_positive_integer() {
     case "${1:-}" in
@@ -222,6 +222,16 @@ stop_service() {
     remove_runtime_pid_files
 }
 
+# DSM may correct the wall clock during boot. Use the kernel boot clock
+# for both startup deadlines so an NTP step cannot expire a healthy start.
+startup_now() {
+    if [ -r /proc/uptime ] && read -r uptime_seconds unused < /proc/uptime; then
+        printf '%s\n' "${uptime_seconds%%.*}"
+    else
+        date '+%s'
+    fi
+}
+
 start_service() {
     service_already_running=0
     if pid_is_running; then
@@ -239,15 +249,18 @@ start_service() {
         launch_service
     fi
 
-    started_at="$(date '+%s')"
+    started_at="$(startup_now)"
     deadline=$((started_at + START_TIMEOUT_SECONDS))
     launch_transition_deadline=$((started_at + LAUNCH_TRANSITION_TIMEOUT_SECONDS))
-    while [ "$(date '+%s')" -lt "${deadline}" ]; do
+    supervisor_seen="${service_already_running}"
+    while [ "$(startup_now)" -lt "${deadline}" ]; do
         # A forking setsid launcher may exit just before fn-knock-entrypoint
         # atomically registers the long-lived supervisor PID. Allow only this
         # short handoff window, then require the self-registered process.
-        if ! pid_exists && [ "$(date '+%s')" -ge "${launch_transition_deadline}" ]; then
-            if [ -n "${LAUNCHER_PID:-}" ] && kill -0 "${LAUNCHER_PID}" 2>/dev/null; then
+        if pid_exists; then
+            supervisor_seen=1
+        elif [ "${supervisor_seen}" -eq 1 ] || [ "$(startup_now)" -ge "${launch_transition_deadline}" ]; then
+            if [ "${supervisor_seen}" -eq 0 ] && [ -n "${LAUNCHER_PID:-}" ] && kill -0 "${LAUNCHER_PID}" 2>/dev/null; then
                 kill -TERM "${LAUNCHER_PID}" 2>/dev/null || true
             fi
             rm -f "${PID_FILE}"
@@ -276,7 +289,7 @@ start_service() {
         sleep 1
     done
 
-    if ! pid_exists && [ -n "${LAUNCHER_PID:-}" ] && kill -0 "${LAUNCHER_PID}" 2>/dev/null; then
+    if [ "${supervisor_seen}" -eq 0 ] && ! pid_exists && [ -n "${LAUNCHER_PID:-}" ] && kill -0 "${LAUNCHER_PID}" 2>/dev/null; then
         kill -TERM "${LAUNCHER_PID}" 2>/dev/null || true
     fi
     stop_service || true

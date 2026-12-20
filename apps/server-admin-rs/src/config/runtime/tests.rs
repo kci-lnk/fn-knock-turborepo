@@ -2410,3 +2410,16 @@ async fn firewall_ranges_save_reload_and_validate_omitted_ranges() {
         );
     }
 }
+
+#[tokio::test]
+async fn synology_boot_only_reuses_a_successfully_published_host_config() {
+    let (_dir, state) = runtime_test_state("synology").await;
+    let config = state.storage.store.get_config().await.unwrap();
+    // The fixture gateway is unreachable. Only the already validated,
+    // still-synced publication may bypass another RPC under the same lock.
+    state.set_gateway_config_synced(true);
+    sync_host_rules(&state, &config, true).await.unwrap();
+    assert!(sync_host_rules(&state, &config, false).await.is_err());
+    state.set_gateway_config_synced(false);
+    assert!(sync_host_rules(&state, &config, true).await.is_err());
+}

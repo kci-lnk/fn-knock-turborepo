@@ -46,12 +46,56 @@ use crate::{
     wol::start_wol_tasks,
 };
 
-// Native package supervisors allow five minutes by default. Keep one shared
+// Native supervisors pass their own deadline. Keep one shared
 // application budget so individually bounded startup phases cannot add up past
 // that window, while retaining 30 seconds for error propagation and cleanup.
 const DEFAULT_APPLICATION_STARTUP_TIMEOUT: Duration = Duration::from_secs(270);
 const PACKAGE_SUPERVISOR_SHUTDOWN_MARGIN: Duration = Duration::from_secs(30);
 const GATEWAY_STARTUP_PHASE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// DSM only retries EX_TEMPFAIL before the package readiness marker.
+pub fn is_retryable_synology_error(error: &anyhow::Error) -> bool {
+    use crate::storage::StorageError;
+    use tokio_rusqlite::rusqlite::ErrorCode;
+
+    if let Some(mut storage) = error.downcast_ref::<StorageError>() {
+        // The general diagnostic flag is advisory. Automatically restarting
+        // on every unclassified storage error would also retry corruption.
+        while let StorageError::Initialization { source, .. } = storage {
+            storage = source;
+        }
+        return match storage {
+            StorageError::Sqlite(error) | StorageError::SqliteClose(error) => matches!(
+                error.sqlite_error_code(),
+                Some(
+                    ErrorCode::DatabaseBusy
+                        | ErrorCode::DatabaseLocked
+                        | ErrorCode::SystemIoFailure
+                        | ErrorCode::CannotOpen
+                        | ErrorCode::FileLockingProtocolFailed
+                )
+            ),
+            StorageError::Io(error) => matches!(
+                error.kind(),
+                std::io::ErrorKind::WouldBlock
+                    | std::io::ErrorKind::TimedOut
+                    | std::io::ErrorKind::Interrupted
+                    | std::io::ErrorKind::NotFound
+            ),
+            StorageError::SqliteConnectionClosed => true,
+            StorageError::Message(message) => {
+                crate::transient_error::is_transient_runtime_error(message)
+            }
+            _ => false,
+        };
+    }
+    let message = format!("{error:#}");
+    message.starts_with("application startup deadline exhausted before ")
+        || message.starts_with("Go gateway control plane did not become ready within ")
+        || message.starts_with("Go gateway did not become ready within ")
+        || startup_gateway::is_mapping_lease_error(&message)
+        || crate::transient_error::is_transient_runtime_error(&message)
+}
 
 pub async fn run() -> anyhow::Result<()> {
     init_tracing();
@@ -628,6 +672,47 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn synology_only_classifies_transient_startup_failures_for_retry() {
+        for failure in [
+            "application startup deadline exhausted before gateway host rules",
+            "application boot runtime attempt timed out after 30.0 seconds",
+            "Go gateway control plane did not become ready within 60.0 seconds",
+            "database is locked",
+            "application boot runtime startup sync failed after 2 attempts: Host mappings transaction is busy",
+        ] {
+            assert!(is_retryable_synology_error(&anyhow::anyhow!(failure)));
+        }
+        for failure in [
+            "startup cancelled",
+            "invalid host rule",
+            "address already in use",
+        ] {
+            assert!(!is_retryable_synology_error(&anyhow::anyhow!(failure)));
+        }
+        for (code, expected) in [(5, true), (6, true), (11, false), (13, false), (26, false)] {
+            let cause = tokio_rusqlite::rusqlite::Error::SqliteFailure(
+                tokio_rusqlite::rusqlite::ffi::Error::new(code),
+                None,
+            );
+            let storage = crate::storage::StorageError::Initialization {
+                stage: "storage.connect",
+                source: Box::new(cause.into()),
+            };
+            assert_eq!(
+                is_retryable_synology_error(&anyhow::Error::new(storage)),
+                expected
+            );
+        }
+        assert!(!is_retryable_synology_error(&anyhow::Error::new(
+            crate::storage::storage_error("SQLite integrity check failed")
+        )));
+        let migration = crate::storage::migration_error("migration failed: database is locked");
+        assert!(!is_retryable_synology_error(
+            &anyhow::Error::new(migration).context("open sqlite storage")
+        ));
+    }
 
     #[tokio::test]
     async fn listeners_are_polled_while_windows_readiness_is_pending() {

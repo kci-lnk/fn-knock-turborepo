@@ -19,11 +19,31 @@ const FILE_NAMES: [&str; 4] = [
 // Read only fixed application-owned files. Do not run journalctl/dmesg or
 // recursively collect the data directory from an authenticated HTTP request.
 pub(super) fn append(data_dir: &Path, files: &mut Vec<(String, Vec<u8>)>) -> anyhow::Result<()> {
+    append_files(data_dir, files, &FILE_NAMES)
+}
+
+pub(super) fn append_synology(
+    data_dir: &Path,
+    files: &mut Vec<(String, Vec<u8>)>,
+) -> anyhow::Result<()> {
+    append_files(data_dir, files, &["fn-knock.log"])
+}
+
+fn append_files(
+    data_dir: &Path,
+    files: &mut Vec<(String, Vec<u8>)>,
+    names: &[&str],
+) -> anyhow::Result<()> {
     let mut collection = Vec::new();
-    for name in FILE_NAMES {
+    for &name in names {
         match read_tail(&data_dir.join(name)) {
             Ok((raw, truncated)) => {
-                let data = redact_tail(&raw).into_bytes();
+                let sanitized = redact_tail(&raw);
+                let data = if name == "fn-knock.log" {
+                    synology_startup_lines(&sanitized).into_bytes()
+                } else {
+                    sanitized.into_bytes()
+                };
                 let truncated = truncated || data.len() > MAX_TAIL_BYTES as usize;
                 let data = super::tail_at_line_boundary(data, MAX_TAIL_BYTES as usize);
                 collection.push(json!({
@@ -55,6 +75,34 @@ pub(super) fn append(data_dir: &Path, files: &mut Vec<(String, Vec<u8>)>) -> any
         }))?,
     ));
     Ok(())
+}
+
+// The DSM log also receives long-running gateway and backend output.
+// Export only lifecycle messages, never unrelated request or debug lines.
+// Filter after redaction so PEM boundaries remain intact for the sanitizer.
+fn synology_startup_lines(sanitized: &str) -> String {
+    static CREDENTIALS: OnceLock<Regex> = OnceLock::new();
+    let sensitive = CREDENTIALS.get_or_init(|| {
+        Regex::new(r"(?i)api[-_ ]?key|credential|passphrase|access[-_ ]?key|signature|\bBasic\s+")
+            .expect("valid DSM credential pattern")
+    });
+    let mut output = String::new();
+    for line in sanitized.lines() {
+        if line.starts_with("[fn-knock] ")
+            || line.starts_with("Error: ")
+            || line.contains("Go Reauth Proxy failed:")
+            || line.contains("Synology storage initialization complete")
+            || line.contains("transient gateway startup sync failure")
+        {
+            output.push_str(if sensitive.is_match(line) {
+                "[redacted]"
+            } else {
+                line
+            });
+            output.push('\n');
+        }
+    }
+    output
 }
 
 fn read_tail(path: &Path) -> std::io::Result<(Vec<u8>, bool)> {
@@ -174,6 +222,23 @@ fn sensitive_assignment() -> &'static Regex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn synology_exports_only_its_redacted_package_log() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("fn-knock.log"),
+            "[fn-knock] retrying startup\nHMAC_SECRET=canary\nrequest user=canary\nError: api_key=canary\nError: application startup deadline exhausted before gateway host rules\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("info.log"), "not a DSM log").unwrap();
+        let mut files = Vec::new();
+        append_synology(dir.path(), &mut files).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].0, "logs/fn-knock.log");
+        assert_eq!(files[0].1, b"[fn-knock] retrying startup\n[redacted]\nError: application startup deadline exhausted before gateway host rules\n");
+        assert_eq!(files[1].0, "logs/startup-collection.json");
+    }
 
     #[test]
     fn startup_tails_preserve_failure_evidence_and_redact_unstructured_secrets() {

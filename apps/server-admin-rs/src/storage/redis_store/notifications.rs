@@ -179,20 +179,30 @@ impl Store {
     pub(crate) async fn rebuild_typed_notification_history_from_legacy(
         &self,
     ) -> crate::storage::StorageResult<()> {
+        self.sync_typed_notification_history(false).await
+    }
+
+    pub(super) async fn sync_typed_notification_history(
+        &self,
+        incremental: bool,
+    ) -> crate::storage::StorageResult<()> {
         self.typed
             .typed_notifications
-            .rebuild_history_from_legacy(vec![
-                (
-                    TRIGGER_KIND.to_string(),
-                    TRIGGERS_INDEX_KEY.to_string(),
-                    TRIGGERS_DATA_PREFIX.to_string(),
-                ),
-                (
-                    DELIVERY_KIND.to_string(),
-                    DELIVERIES_INDEX_KEY.to_string(),
-                    DELIVERIES_DATA_PREFIX.to_string(),
-                ),
-            ])
+            .rebuild_history_from_legacy(
+                vec![
+                    (
+                        TRIGGER_KIND.to_string(),
+                        TRIGGERS_INDEX_KEY.to_string(),
+                        TRIGGERS_DATA_PREFIX.to_string(),
+                    ),
+                    (
+                        DELIVERY_KIND.to_string(),
+                        DELIVERIES_INDEX_KEY.to_string(),
+                        DELIVERIES_DATA_PREFIX.to_string(),
+                    ),
+                ],
+                incremental,
+            )
             .await
     }
 

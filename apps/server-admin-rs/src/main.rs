@@ -5,14 +5,25 @@ const MAX_TOKIO_WORKER_THREADS: usize = 64;
 #[cfg(target_family = "unix")]
 const TARGET_NOFILE_LIMIT: u64 = 1_048_576;
 
-fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<std::process::ExitCode> {
     configure_open_file_limit();
     configure_allocator_for_low_memory();
-    tokio::runtime::Builder::new_multi_thread()
+    let result = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(tokio_worker_threads())
         .enable_all()
         .build()?
-        .block_on(server_admin_rs::app::run())
+        .block_on(server_admin_rs::app::run());
+    if let Err(error) = &result
+        && env::args_os().len() == 1
+        && env::var("FN_KNOCK_RUNTIME_TARGET").as_deref() == Ok("synology")
+        && env::var_os("FN_KNOCK_READY_FILE")
+            .is_some_and(|path| !std::path::Path::new(&path).exists())
+        && server_admin_rs::app::is_retryable_synology_error(error)
+    {
+        eprintln!("Error: {error:#}");
+        return Ok(std::process::ExitCode::from(75));
+    }
+    result.map(|()| std::process::ExitCode::SUCCESS)
 }
 
 fn tokio_worker_threads() -> usize {

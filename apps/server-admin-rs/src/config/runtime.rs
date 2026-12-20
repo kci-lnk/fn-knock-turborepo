@@ -387,7 +387,7 @@ pub(crate) async fn sync_runtime_config_on_boot(state: AppState) -> Result<(), S
     }
     let run_type = config.get("run_type").and_then(Value::as_i64).unwrap_or(3);
     apply_run_type_config_on_boot_with(&state, &config, run_type, || {
-        apply_run_type_config(&state, &config, run_type)
+        apply_current_run_type_config(&state, state.settings.runtime_target == "synology")
     })
     .await
     .inspect_err(|error| tracing::warn!(%error, "failed to sync run type config on boot"))?;

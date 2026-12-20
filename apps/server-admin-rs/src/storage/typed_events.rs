@@ -228,6 +228,7 @@ impl TypedEventRepository {
         index_key: &str,
         data_prefix: &str,
         stream_id_prefix: &str,
+        incremental: bool,
     ) -> StorageResult<()> {
         let index_key = index_key.to_string();
         let data_prefix = data_prefix.to_string();
@@ -235,7 +236,17 @@ impl TypedEventRepository {
         self.manager
             .call(move |conn| {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                tx.execute("DELETE FROM system_event_documents", [])?;
+                // DSM cold boots can be I/O bound. Keep only IDs in memory and
+                // check each live document against the authoritative keyspace
+                // inside the same transaction, including derived trace indexes.
+                let mut stale = if incremental {
+                    tx.prepare("SELECT id FROM system_event_documents")?
+                        .query_map([], |row| row.get::<_, String>(0))?
+                        .collect::<Result<std::collections::HashSet<_>, _>>()?
+                } else {
+                    Self::clear_tx(&tx)?;
+                    Default::default()
+                };
                 let now = crate::time_utils::now_ms();
                 let mut statement = tx.prepare(
                     "SELECT indexed.member, indexed.score, data.value, data_key.expires_at_ms, stream.value
@@ -261,20 +272,34 @@ impl TypedEventRepository {
                 )?;
                 for row in rows {
                     let (id, score, event_json, expires_at_ms, stream_id) = row?;
-                    if serde_json::from_str::<Value>(&event_json).is_err() {
+                    let Ok(event) = serde_json::from_str::<Value>(&event_json) else {
+                        continue;
+                    };
+                    let stream_id = stream_id.unwrap_or_else(|| format!("legacy:{id}"));
+                    let expires_at_ms = expires_at_ms.unwrap_or(now.saturating_add(86_400_000));
+                    if stale.remove(&id) && !id.trim().is_empty() && !stream_id.trim().is_empty()
+                        && tx.prepare_cached(
+                            "SELECT EXISTS(SELECT 1 FROM system_event_documents
+                             WHERE id = ?1 AND event_json = ?2 AND happened_at_ms = ?3
+                             AND expires_at_ms = ?4 AND stream_id = ?5 AND trace_id IS ?6)"
+                        )?.query_row(params![id, event_json, (score as i64).max(0), expires_at_ms,
+                            stream_id, crate::trace_id::event_trace_id(&event)], |row| row.get::<_, bool>(0))?
+                    {
                         continue;
                     }
-                    let stream_id = stream_id.unwrap_or_else(|| format!("legacy:{id}"));
                     Self::upsert_tx(
                         &tx,
                         &id,
                         &event_json,
                         score as i64,
-                        expires_at_ms.unwrap_or(now.saturating_add(86_400_000)),
+                        expires_at_ms,
                         &stream_id,
                     )?;
                 }
                 drop(statement);
+                for id in stale {
+                    tx.prepare_cached("DELETE FROM system_event_documents WHERE id = ?1")?.execute([id])?;
+                }
                 tx.commit()?;
                 Ok(())
             })

@@ -365,14 +365,24 @@ impl AppState {
         )?;
         let runtime_health = RuntimeHealth::new(&settings.data_dir, &settings.runtime_target)
             .context("initialize runtime health diagnostics")?;
-        let store = match Store::connect(&settings.sqlite_path).await {
+        let storage_start = std::time::Instant::now();
+        let storage =
+            Store::connect_for_runtime(&settings.sqlite_path, &settings.runtime_target).await;
+        let store = match storage {
             Ok(store) => {
                 runtime_health.operational_log(
                     "INFO",
                     "storage",
                     "opened",
                     "sqlite_opened",
-                    serde_json::Map::new(),
+                    if settings.runtime_target == "synology" {
+                        serde_json::Map::from_iter([(
+                            "duration_ms".to_string(),
+                            serde_json::json!(storage_start.elapsed().as_millis()),
+                        )])
+                    } else {
+                        serde_json::Map::new()
+                    },
                 );
                 store
             }

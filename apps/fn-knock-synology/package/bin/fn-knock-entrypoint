@@ -103,25 +103,6 @@ load_or_create_secret() {
   export "${name}=${value}"
 }
 
-wait_for_process_or_fail() {
-  local pid="$1"
-  local name="$2"
-  sleep 1
-  if ! kill -0 "${pid}" 2>/dev/null; then
-    echo "[fn-knock] ${name} exited during startup" >&2
-    set +e
-    wait "${pid}"
-    local status=$?
-    set -e
-    if [ "${name}" = "gateway" ]; then
-      supervisor_log ERROR gateway_process exited startup_exit "${status}" || true
-    else
-      supervisor_log ERROR management exited startup_exit "${status}" || true
-    fi
-    exit 1
-  fi
-}
-
 terminate_child() {
   local pid="${1:-}" name="${2:-process}" attempts=0
   local graceful_attempts=$((STOP_TIMEOUT_SECONDS * 4))
@@ -195,6 +176,18 @@ stop_gracefully() {
   exit 0
 }
 
+# Keep one supervisor PID and a single package deadline across attempts.
+START_BUDGET="${FN_KNOCK_START_TIMEOUT_SECONDS:-${FN_KNOCK_SYNOLOGY_START_TIMEOUT_SECONDS:-600}}"
+startup_clock() {
+  local uptime_seconds unused
+  if [ -r /proc/uptime ] && read -r uptime_seconds unused < /proc/uptime; then
+    now=${uptime_seconds%%.*}
+  else
+    now=${SECONDS}
+  fi
+}
+startup_clock
+START_DEADLINE=$((now + START_BUDGET))
 trap cleanup EXIT
 trap stop_gracefully INT TERM
 
@@ -221,72 +214,126 @@ for required in "${ADMIN_STATIC_PATH}" "${AUTH_STATIC_PATH}"; do
 done
 [ -f "${ACME_BUNDLE_ZIP}" ] || { echo "[fn-knock] ACME bundle missing: ${ACME_BUNDLE_ZIP}" >&2; exit 1; }
 
-echo "[fn-knock] starting gateway: admin=${GO_BACKEND_PORT}, proxy=${GO_REPROXY_PORT}"
-BACKEND_PORT="${BACKEND_PORT}" \
-FN_KNOCK_DATA_DIR="${DATA_DIR}" \
-FN_KNOCK_INTERNAL_RPC_TOKEN="${FN_KNOCK_INTERNAL_RPC_TOKEN}" \
-HMAC_SECRET="${HMAC_SECRET}" \
-FN_KNOCK_DISABLE_IPTABLES=1 \
-"${GATEWAY_BIN}" \
-  -c "${GATEWAY_CONFIG_DIR}" \
-  -admin-port "${GO_BACKEND_PORT}" \
-  -proxy-port "${GO_REPROXY_PORT}" &
-GATEWAY_PID=$!
-write_pid_file "${GATEWAY_PID_FILE}" "${GATEWAY_PID}"
-wait_for_process_or_fail "${GATEWAY_PID}" "gateway"
-supervisor_log INFO gateway_process started supervisor_start null || true
-
-echo "[fn-knock] starting Synology CGI backend: ${BACKEND_HOST}:${BACKEND_PORT}"
-(
-  cd "${APP_HOME}"
-  export \
-    ADMIN_STATIC_PATH AUTH_STATIC_PATH ACME_BUNDLE_ZIP \
-    DATA_DIR GATEWAY_CONFIG_DIR BACKEND_PORT AUTH_PORT \
-    GO_BACKEND_PORT GO_REPROXY_PORT GO_BACKEND_GRPC_ADDR \
-    BACKEND_HOST AUTH_HOST ALTCHA_HMAC_KEY HMAC_SECRET \
-    FN_KNOCK_INTERNAL_RPC_TOKEN ADMIN_PROXY_SECRET
-  export FN_KNOCK_READY_FILE="${READINESS_MARKER}"
-  export FN_KNOCK_DATA_DIR="${DATA_DIR}"
-  export FN_KNOCK_GATEWAY_CONFIG_DIR="${GATEWAY_CONFIG_DIR}"
-  export FN_KNOCK_RUNTIME_TARGET="synology"
-  export FN_KNOCK_BACKEND_IMPL="rust"
-  # Keep MANAGEMENT_PID tied to the native backend on every Bash/DSM build;
-  # relying on an implicit last-command exec can leave a wrapper shell here.
-  exec "${RUST_BACKEND_BIN}"
-) &
-BACKEND_PID=$!
-write_pid_file "${MANAGEMENT_PID_FILE}" "${BACKEND_PID}"
-wait_for_process_or_fail "${BACKEND_PID}" "administration service"
-supervisor_log INFO management started supervisor_start null || true
-
-echo "[fn-knock] service processes started; waiting for application readiness"
-while kill -0 "${GATEWAY_PID}" 2>/dev/null && kill -0 "${BACKEND_PID}" 2>/dev/null; do
-  if [ -f "${READINESS_MARKER}" ]; then
-    echo "[fn-knock] services are ready"
-    supervisor_log INFO supervisor ready application_ready null || true
-    break
-  fi
-  sleep 0.25
-done
-while kill -0 "${GATEWAY_PID}" 2>/dev/null && kill -0 "${BACKEND_PID}" 2>/dev/null; do
+launch_children() {
+  echo "[fn-knock] starting gateway: admin=${GO_BACKEND_PORT}, proxy=${GO_REPROXY_PORT}"
+  BACKEND_PORT="${BACKEND_PORT}" \
+  FN_KNOCK_DATA_DIR="${DATA_DIR}" \
+  FN_KNOCK_INTERNAL_RPC_TOKEN="${FN_KNOCK_INTERNAL_RPC_TOKEN}" \
+  HMAC_SECRET="${HMAC_SECRET}" \
+  FN_KNOCK_DISABLE_IPTABLES=1 \
+  "${GATEWAY_BIN}" \
+    -c "${GATEWAY_CONFIG_DIR}" \
+    -admin-port "${GO_BACKEND_PORT}" \
+    -proxy-port "${GO_REPROXY_PORT}" &
+  GATEWAY_PID=$!
+  write_pid_file "${GATEWAY_PID_FILE}" "${GATEWAY_PID}"
   sleep 1
+  if ! kill -0 "${GATEWAY_PID}" 2>/dev/null; then return 0; fi
+  supervisor_log INFO gateway_process started supervisor_start null || true
+
+  echo "[fn-knock] starting Synology CGI backend: ${BACKEND_HOST}:${BACKEND_PORT}"
+  (
+    cd "${APP_HOME}"
+    export \
+      ADMIN_STATIC_PATH AUTH_STATIC_PATH ACME_BUNDLE_ZIP \
+      DATA_DIR GATEWAY_CONFIG_DIR BACKEND_PORT AUTH_PORT \
+      GO_BACKEND_PORT GO_REPROXY_PORT GO_BACKEND_GRPC_ADDR \
+      BACKEND_HOST AUTH_HOST ALTCHA_HMAC_KEY HMAC_SECRET \
+      FN_KNOCK_INTERNAL_RPC_TOKEN ADMIN_PROXY_SECRET
+    export FN_KNOCK_READY_FILE="${READINESS_MARKER}"
+    export FN_KNOCK_DATA_DIR="${DATA_DIR}"
+    export FN_KNOCK_GATEWAY_CONFIG_DIR="${GATEWAY_CONFIG_DIR}"
+    export FN_KNOCK_RUNTIME_TARGET="synology"
+    export FN_KNOCK_BACKEND_IMPL="rust"
+    # Keep MANAGEMENT_PID tied to the native backend on every Bash/DSM build;
+    # relying on an implicit last-command exec can leave a wrapper shell here.
+    exec "${RUST_BACKEND_BIN}"
+  ) &
+  BACKEND_PID=$!
+  write_pid_file "${MANAGEMENT_PID_FILE}" "${BACKEND_PID}"
+  sleep 1
+  if ! kill -0 "${BACKEND_PID}" 2>/dev/null; then return 0; fi
+  supervisor_log INFO management started supervisor_start null || true
+
+  echo "[fn-knock] service processes started; waiting for application readiness"
+}
+
+attempt=0
+while :; do
+  attempt=$((attempt + 1))
+  startup_clock
+  remaining=$((START_DEADLINE - now))
+  [ "${remaining}" -gt 0 ] || exit 1
+  if [ "${attempt}" -gt 1 ] && [ "${remaining}" -le 30 ]; then exit 1; fi
+  # Both children subtract 30s for cleanup. Leave room for a warm retry
+  # after a cold timeout without extending DSM's total readiness deadline.
+  if [ "${attempt}" -eq 1 ] && [ "${START_BUDGET}" -ge 600 ] && [ "${remaining}" -gt 150 ]; then
+    remaining=$((remaining - 120))
+  fi
+  attempt_deadline=$((now + remaining))
+  export FN_KNOCK_START_TIMEOUT_SECONDS="${remaining}"
+  export FN_KNOCK_SYNOLOGY_START_TIMEOUT_SECONDS="${remaining}"
+  echo "[fn-knock] startup attempt ${attempt}, budget ${remaining}s"
+  launch_children
+  ready=0
+  timed_out=0
+  while kill -0 "${GATEWAY_PID}" 2>/dev/null && [ -n "${BACKEND_PID:-}" ] && kill -0 "${BACKEND_PID}" 2>/dev/null; do
+    if [ "${ready}" -eq 0 ] && [ -f "${READINESS_MARKER}" ]; then
+      ready=1
+      echo "[fn-knock] services are ready"
+      supervisor_log INFO supervisor ready application_ready null || true
+    fi
+    if [ "${ready}" -eq 1 ]; then
+      sleep 1
+    else
+      # The application deadline alone cannot interrupt a blocked storage
+      # open or a gateway stuck before it starts waiting for the bridge.
+      startup_clock
+      if [ "${now}" -ge "${attempt_deadline}" ]; then
+        timed_out=1
+        break
+      fi
+      sleep 0.25
+    fi
+  done
+
+  if [ "${timed_out}" -eq 1 ]; then
+    component=supervisor
+    exited_status=null
+    echo "[fn-knock] startup attempt ${attempt} timed out before readiness" >&2
+    supervisor_log ERROR supervisor startup_failed readiness_timeout null || true
+  else
+    component=gateway_process
+    exited_pid="${GATEWAY_PID}"
+    if [ -n "${BACKEND_PID:-}" ] && ! kill -0 "${BACKEND_PID}" 2>/dev/null; then
+      component=management
+      exited_pid="${BACKEND_PID}"
+    fi
+    exited_status=0
+    wait "${exited_pid}" || exited_status=$?
+    echo "[fn-knock] ${component} exited unexpectedly with status ${exited_status}" >&2
+    supervisor_log ERROR "${component}" exited unexpected_exit "${exited_status}" || true
+    case "${component}:${exited_status}" in
+      management:75|gateway_process:1) ;;
+      *) exit 1 ;;
+    esac
+  fi
+  [ "${ready}" -eq 0 ] && [ ! -f "${READINESS_MARKER}" ] || exit 1
+  [ "${attempt}" -lt 3 ] || exit 1
+  terminate_children || exit 1
+  remove_pid_file "${GATEWAY_PID_FILE}" "${GATEWAY_PID}"
+  remove_pid_file "${MANAGEMENT_PID_FILE}" "${BACKEND_PID:-}"
+  GATEWAY_PID=""
+  BACKEND_PID=""
+  [ ! -f "${READINESS_MARKER}" ] || exit 1
+  delay=$((5 * attempt))
+  startup_clock
+  [ "$((START_DEADLINE - now - delay))" -gt 30 ] || exit 1
+  echo "[fn-knock] retrying startup in ${delay}s"
+  supervisor_log WARN "${component}" retry_scheduled startup_retry "${exited_status}" || true
+  # Short sleeps keep DSM stop responsive during backoff.
+  while [ "${delay}" -gt 0 ]; do
+    sleep 1
+    delay=$((delay - 1))
+  done
 done
-
-exited_name="gateway"
-exited_pid="${GATEWAY_PID}"
-if kill -0 "${GATEWAY_PID}" 2>/dev/null; then
-  exited_name="administration service"
-  exited_pid="${BACKEND_PID}"
-fi
-
-set +e
-wait "${exited_pid}"
-exited_status=$?
-set -e
-echo "[fn-knock] ${exited_name} exited unexpectedly with status ${exited_status}" >&2
-if [ "${exited_name}" = "gateway" ]; then
-  supervisor_log ERROR gateway_process exited unexpected_exit "${exited_status}" || true
-else
-  supervisor_log ERROR management exited unexpected_exit "${exited_status}" || true
-fi
-exit 1

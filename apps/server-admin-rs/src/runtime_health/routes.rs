@@ -525,12 +525,22 @@ async fn build_archive(state: &AppState) -> anyhow::Result<Vec<u8>> {
     }
     if matches!(state.settings.runtime_target.as_str(), "fpk" | "fpk-lite") {
         startup_logs::append(&state.settings.data_dir, &mut files)?;
+    } else if state.settings.runtime_target == "synology" {
+        startup_logs::append_synology(&state.settings.data_dir, &mut files)?;
     }
+    let startup_log_label = if state.settings.runtime_target == "synology" {
+        ("Synology", "fn-knock.log")
+    } else {
+        (
+            "FPK",
+            "info.log, gateway-runtime.log and their .1 rotations",
+        )
+    };
     files.push((
         "README.txt".to_string(),
         format!(
-            "fn-knock diagnostics\nGenerated: {}\n\nContains component health, runtime lifecycle events, bounded operational logs, and sanitized FPK startup log tails when applicable.\nRaw configuration, environment dumps, certificates, databases, and complete platform logs are not collected separately. Sensitive text in collected logs is defensively redacted.\nStructured operational logs cover the latest 24 hours and may be shorter after rotation. FPK startup logs (info.log, gateway-runtime.log and their .1 rotations) retain up to the last 256 KiB per file without a time filter; each sanitized line is limited to 512 bytes. logs/startup-collection.json records missing/unreadable files and truncation. These tails may include incomplete final lines from active writers. Kernel OOM and platform service logs are not included. Exit-code availability depends on the platform supervisor.\n",
-            time_utils::now_iso()
+            "fn-knock diagnostics\nGenerated: {}\n\nContains component health, runtime lifecycle events, bounded operational logs, and sanitized {} startup log tails when applicable.\nRaw configuration, environment dumps, certificates, databases, and complete platform logs are not collected separately. Sensitive text in collected logs is defensively redacted.\nStructured operational logs cover the latest 24 hours and may be shorter after rotation. {} startup logs ({}) retain up to the last 256 KiB per file without a time filter; each sanitized line is limited to 512 bytes. logs/startup-collection.json records missing/unreadable files and truncation. These tails may include incomplete final lines from active writers. Kernel OOM and platform service logs are not included. Exit-code availability depends on the platform supervisor.\n",
+            time_utils::now_iso(), startup_log_label.0, startup_log_label.0, startup_log_label.1
         )
         .into_bytes(),
     ));

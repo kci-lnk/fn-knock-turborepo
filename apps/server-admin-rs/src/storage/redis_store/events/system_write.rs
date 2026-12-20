@@ -264,12 +264,20 @@ impl Store {
     pub(crate) async fn rebuild_typed_system_events_from_legacy(
         &self,
     ) -> crate::storage::StorageResult<()> {
+        self.sync_typed_system_events(false).await
+    }
+
+    pub(in crate::storage::redis_store) async fn sync_typed_system_events(
+        &self,
+        incremental: bool,
+    ) -> crate::storage::StorageResult<()> {
         self.typed
             .typed_events
             .rebuild_from_legacy(
                 EVENTS_INDEX_KEY,
                 EVENTS_DATA_PREFIX,
                 EVENTS_STREAM_ID_PREFIX,
+                incremental,
             )
             .await
     }

@@ -160,3 +160,111 @@ if grep -Eq 'unbound variable|missing argument to .?-exec|no terminating' "${LOG
 fi
 
 printf '[test-synology-entrypoint] real entrypoint startup, PID tracking, and shutdown passed\n'
+
+# Real supervisor with deterministic child exits. A retry must replace both
+# children without changing DSM's supervisor PID or publishing readiness early.
+cat > "${APP_HOME}/bin/server-admin-rs" <<'SH'
+#!/bin/sh
+printf '%s %s\n' "$FN_KNOCK_START_TIMEOUT_SECONDS" "$FN_KNOCK_SYNOLOGY_START_TIMEOUT_SECONDS" >> "$DATA_DIR/attempts"
+case "$TEST_MODE" in
+  after_ready)
+    touch "$FN_KNOCK_READY_FILE"
+    sleep 2
+    exit 75
+    ;;
+  permanent) exit 1 ;;
+  temporary) exit 75 ;;
+  recover)
+    [ "$(wc -l < "$DATA_DIR/attempts")" -gt 1 ] || exit 75
+    touch "$FN_KNOCK_READY_FILE"
+    ;;
+esac
+trap 'exit 0' TERM
+while :; do sleep 0.1; done
+SH
+
+launch_fixture() {
+  rm -f "${DATA_DIR}/attempts" "${DATA_DIR}/runtime/logs/supervisor.jsonl"
+  TEST_MODE="$1" FN_KNOCK_START_TIMEOUT_SECONDS="${2:-600}" FN_KNOCK_APP_HOME="${APP_HOME}" FN_KNOCK_DATA_DIR="${DATA_DIR}" \
+    bash "${ENTRYPOINT}" > "${LOG_FILE}" 2>&1 &
+  SUPERVISOR_PID=$!
+}
+wait_for_log() {
+  local n=0
+  until grep -Fq "$1" "${LOG_FILE}"; do
+    process_is_alive "${SUPERVISOR_PID}" || fail "supervisor exited before $1"
+    n=$((n + 1))
+    [ "$n" -lt 160 ] || fail "timeout waiting for $1"
+    sleep 0.1
+  done
+}
+
+launch_fixture recover
+wait_for_log 'retrying startup'
+[ ! -e "${DATA_DIR}/runtime.ready" ] || fail 'published readiness during backoff'
+[ ! -e "${DATA_DIR}/runtime/pids/gateway.pid" ] || fail 'stale gateway during retry'
+wait_for_log 'services are ready'
+[ "$(cat "${DATA_DIR}/fn-knock.pid")" = "${SUPERVISOR_PID}" ] || fail 'supervisor changed across retry'
+awk 'NR==1 && ($1>480 || $1<450) {exit 1} $1!=$2 || $1>600 {exit 1} END {if(NR!=2) exit 1}' "${DATA_DIR}/attempts" || fail 'children have inconsistent startup budgets'
+kill -TERM "${SUPERVISOR_PID}"
+wait "${SUPERVISOR_PID}"
+SUPERVISOR_PID=""
+
+launch_fixture permanent
+if wait "${SUPERVISOR_PID}"; then fail 'permanent startup error succeeded'; fi
+SUPERVISOR_PID=""
+[ "$(wc -l < "${DATA_DIR}/attempts")" -eq 1 ] || fail 'retried permanent failure'
+
+launch_fixture temporary
+wait_for_log 'retrying startup'
+kill -TERM "${SUPERVISOR_PID}"
+wait "${SUPERVISOR_PID}"
+SUPERVISOR_PID=""
+[ ! -e "${DATA_DIR}/fn-knock.pid" ] || fail 'supervisor left PID after backoff stop'
+[ "$(wc -l < "${DATA_DIR}/attempts")" -eq 1 ] || fail 'restarted after stop request'
+printf '[test-synology-entrypoint] transient recovery, permanent failure and stop during backoff passed\n'
+
+for scenario in after_ready short_budget retry_limit; do
+  expected=1
+  case "$scenario" in
+    after_ready) launch_fixture after_ready ;;
+    short_budget) launch_fixture temporary 32 ;;
+    retry_limit) launch_fixture temporary; expected=3 ;;
+  esac
+  if wait "${SUPERVISOR_PID}"; then fail "$scenario unexpectedly succeeded"; fi
+  SUPERVISOR_PID=""
+  [ "$(wc -l < "${DATA_DIR}/attempts")" -eq "$expected" ] || fail "$scenario wrong attempt count"
+  [ ! -e "${DATA_DIR}/runtime.ready" ] || fail "$scenario left stale readiness"
+  [ ! -e "${DATA_DIR}/fn-knock.pid" ] || fail "$scenario left stale supervisor PID"
+done
+printf '[test-synology-entrypoint] readiness boundary, remaining time and retry cap passed\n'
+
+# Both processes can remain alive without ever reporting readiness.
+launch_fixture stalled 4
+wait_for_log 'timed out before readiness'
+if wait "${SUPERVISOR_PID}"; then fail 'stalled attempt unexpectedly succeeded'; fi
+SUPERVISOR_PID=""
+grep -Fq '"reason_code":"readiness_timeout"' "${DATA_DIR}/runtime/logs/supervisor.jsonl" || fail 'missing timeout diagnostic'
+[ ! -e "${DATA_DIR}/runtime/pids/management.pid" ] || fail 'stalled backend PID left behind'
+[ ! -e "${DATA_DIR}/runtime/pids/gateway.pid" ] || fail 'stalled gateway PID left behind'
+
+# An early gateway exit must not rely on the backend having a PID yet.
+cat > "${APP_HOME}/bin/go-reauth-proxy" <<'SH'
+#!/bin/sh
+if [ ! -e "$FN_KNOCK_DATA_DIR/gateway-attempt" ]; then
+  touch "$FN_KNOCK_DATA_DIR/gateway-attempt"
+  exit 1
+fi
+trap 'exit 0' TERM
+while :; do sleep 0.1; done
+SH
+launch_fixture stalled
+wait_for_log 'retrying startup'
+[ ! -e "${DATA_DIR}/attempts" ] || fail 'backend started before gateway recovered'
+wait_for_log 'service processes started'
+touch "${DATA_DIR}/runtime.ready"
+wait_for_log 'services are ready'
+kill -TERM "${SUPERVISOR_PID}"
+wait "${SUPERVISOR_PID}"
+SUPERVISOR_PID=""
+printf '[test-synology-entrypoint] stalled startup cleanup and early gateway recovery passed\n'

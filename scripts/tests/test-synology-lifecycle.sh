@@ -84,7 +84,7 @@ with open(os.environ["TEST_SETSID_PID_FILE"], "w", encoding="utf-8") as pid_file
 if os.environ.get("TEST_SETSID_FORK") == "1":
     if os.fork() != 0:
         raise SystemExit(0)
-    time.sleep(0.25)
+    time.sleep(6)  # cold volume handoff can exceed the old five-second window
 os.setsid()
 os.execvp(sys.argv[1], sys.argv[1:])
 PY
@@ -143,7 +143,7 @@ FN_KNOCK_SYNOLOGY_FORCE_KILL_TIMEOUT_SECONDS=2 \
   run_lifecycle start || fail 'ready service failed to start'
 
 [ -s "${PKGVAR}/fn-knock.pid" ] || fail 'successful start did not persist the supervisor PID'
-[ "$(cat "${START_TIMEOUT_FILE}")" = "300" ] || \
+[ "$(cat "${START_TIMEOUT_FILE}")" = "600" ] || \
   fail 'default DSM start timeout was not propagated to the application'
 supervisor_pid="$(cat "${PKGVAR}/fn-knock.pid")"
 kill -0 "${supervisor_pid}" 2>/dev/null || fail 'supervisor is not running after readiness'

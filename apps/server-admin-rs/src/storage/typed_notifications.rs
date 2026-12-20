@@ -259,15 +259,20 @@ impl TypedNotificationRepository {
     pub(crate) async fn rebuild_history_from_legacy(
         &self,
         records: Vec<(String, String, String)>,
+        incremental: bool,
     ) -> StorageResult<()> {
         self.manager
             .call(move |conn| {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 for (kind, index_key, data_prefix) in records {
-                    tx.execute(
-                        "DELETE FROM notification_history_documents WHERE kind = ?1",
-                        [&kind],
-                    )?;
+                    let mut stale = if incremental {
+                        tx.prepare("SELECT id FROM notification_history_documents WHERE kind = ?1")?
+                            .query_map([&kind], |row| row.get::<_, String>(0))?
+                            .collect::<Result<std::collections::HashSet<_>, _>>()?
+                    } else {
+                        tx.execute("DELETE FROM notification_history_documents WHERE kind = ?1", [&kind])?;
+                        Default::default()
+                    };
                     let mut statement = tx.prepare(
                         "SELECT indexed.member, indexed.score, data.value, metadata.expires_at_ms
                          FROM kv_zset AS indexed
@@ -289,6 +294,18 @@ impl TypedNotificationRepository {
                     )?;
                     for row in rows {
                         let (id, score, document_json, expires_at_ms) = row?;
+                        if stale.remove(&id) && !id.trim().is_empty() {
+                            let document: Value = serde_json::from_str(&document_json)?;
+                            if tx.prepare_cached(
+                                "SELECT EXISTS(SELECT 1 FROM notification_history_documents
+                                 WHERE kind = ?1 AND id = ?2 AND document_json = ?3 AND sort_score = ?4
+                                 AND expires_at_ms = ?5 AND trace_id IS ?6)"
+                            )?.query_row(params![kind, id, document_json, score as i64, expires_at_ms,
+                                crate::trace_id::record_trace_id(&document)], |row| row.get::<_, bool>(0))?
+                            {
+                                continue;
+                            }
+                        }
                         Self::upsert_history_tx(
                             &tx,
                             &kind,
@@ -299,6 +316,10 @@ impl TypedNotificationRepository {
                         )?;
                     }
                     drop(statement);
+                    for id in stale {
+                        tx.prepare_cached("DELETE FROM notification_history_documents WHERE kind = ?1 AND id = ?2")?
+                            .execute(params![kind, id])?;
+                    }
                 }
                 tx.commit()?;
                 Ok(())

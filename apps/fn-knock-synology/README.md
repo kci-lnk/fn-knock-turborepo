@@ -55,3 +55,32 @@ default; port 7998 is only the private administration backend.
 The DSM desktop entry uses
 `/webman/3rdparty/fn-knock-synology/index.cgi/`; DSM's root-level
 `/3rdparty/...` route is not the package CGI route on DSM 7.
+
+## DSM cold startup
+
+The package waits up to 600 seconds for application readiness. The existing
+`FN_KNOCK_START_TIMEOUT_SECONDS` override takes precedence over
+`FN_KNOCK_SYNOLOGY_START_TIMEOUT_SECONDS`. With a budget of at least 600 seconds,
+the supervisor reserves 120 seconds for recovery on the first attempt. Both
+children subtract 30 seconds from their attempt budget for cleanup. DSM uses
+the kernel uptime clock so that boot-time clock corrections do not shorten
+the deadline. The supervisor has up to 30 seconds to register its PID.
+
+Before readiness, the supervisor retries a transient backend failure (exit 75)
+or a gateway startup failure (exit 1) at most twice, after 5 and 10 seconds.
+The same cap applies when both children stay alive beyond an attempt deadline.
+A busy host mapping lease is retried in place until it is released or the
+remaining application startup time runs out.
+Each attempt stops the previous children first and uses the remaining time.
+A stop request cancels backoff. After readiness, a child exit stops the package.
+
+On DSM, startup reconciles system events and notification history with their
+source records in SQLite. It preserves matching rows and repairs missing,
+changed, expired and stale entries before serving traffic. Check the sanitized
+`logs/fn-knock.log` tail in a diagnostic export for storage timings and startup
+attempts. The original package log is in `/var/packages/fn-knock-synology/var`.
+
+For a cold-boot smoke test, restart DSM with an existing event history. Confirm
+that Package Center reaches Running, the latest events and notifications are
+present, and the gateway accepts traffic after the authentication bridge is
+ready. Compare `sqlite_opened` duration and retry events across boots.

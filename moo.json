@@ -5,7 +5,7 @@
     "author": "kci-lnk",
     "homepage": "https://github.com/kci-lnk/fn-knock-turborepo",
     "description": "fn-knock 官方 fnOS 原生 FPK 应用源。",
-    "updated_at": "2026-12-17T20:19:03Z"
+    "updated_at": "2026-12-20T18:09:14Z"
   },
   "apps": {
     "fn-knock": {
@@ -28,10 +28,26 @@
       "license": "MIT",
       "install_type": "root",
       "service_port": 7999,
-      "icon_url": "https://raw.githubusercontent.com/kci-lnk/fn-knock-turborepo/v2.6.2/apps/fn-knock/ICON_256.PNG",
-      "readme_url": "https://raw.githubusercontent.com/kci-lnk/fn-knock-turborepo/v2.6.2/README.md",
-      "updated_at": "2026-12-17T20:19:03Z",
+      "icon_url": "https://raw.githubusercontent.com/kci-lnk/fn-knock-turborepo/v2.6.3/apps/fn-knock/ICON_256.PNG",
+      "readme_url": "https://raw.githubusercontent.com/kci-lnk/fn-knock-turborepo/v2.6.3/README.md",
+      "updated_at": "2026-12-20T18:09:14Z",
       "releases": {
+        "2.6.3": {
+          "changelog": "# fn-knock 2.6.3\n\n- 减少群晖 DSM 套件冷启动时的磁盘写入，降低启动卡住的概率。\n- 仪表盘流量图会根据当前可见时段的峰值自动调整纵轴刻度，方便查看流量变化。修复了首次采样时速率显示不准确的问题。\n- 修复有些设备升级失败的问题，升级时可自动修复部分 SQLite 键索引损坏问题。\n- Lite版本将按应用商店审核要求，需用户手动开启IPv6监听。\n- 其他体验改进。",
+          "updated_at": "2026-12-20T18:09:14Z",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/kci-lnk/fn-knock-turborepo/releases/download/v2.6.3/fn-knock-2.6.3-fnos-amd64.fpk",
+              "sha256": "38239fcde454deae08bc2dde0f5db287a1bb3a621bf41f292026aa273e53c065",
+              "size": 31247727
+            },
+            "arm": {
+              "download_url": "https://github.com/kci-lnk/fn-knock-turborepo/releases/download/v2.6.3/fn-knock-2.6.3-fnos-arm64.fpk",
+              "sha256": "5107f4aea101eb855e1b5ab0c5d40bbb013cfdf384fd05b689694a76de6c816d",
+              "size": 30144078
+            }
+          }
+        },
         "2.6.2": {
           "changelog": "# fn-knock 2.6.2\n\n- 性能优化，优化低性能设备的吞吐避免频繁出现503错误\n- 飞牛 fnOS 套件新增 IPv6 自动恢复功能，默认关闭。启用后，系统仅尝试恢复你指定的网卡，恢复成功后会自动重试受影响的 DDNS 更新。DDNS 页面也会显示相关故障提示。\n- 向局域网内的 Knock 实例同步 SSL 证书时，可为使用私有 IPv4 地址直连的接收端单独关闭 TLS 证书校验。\n- 改进登录会话的刷新和撤销逻辑。刷新超时时，系统会重新核验会话是否有效，撤销会话时会同步更新网关和防火墙规则。\n",
           "updated_at": "2026-12-17T20:19:03Z",
@@ -45,22 +61,6 @@
               "download_url": "https://github.com/kci-lnk/fn-knock-turborepo/releases/download/v2.6.2/fn-knock-2.6.2-fnos-arm64.fpk",
               "sha256": "f8694ca3e5fa0bb1c9c0118ce4d666f932ca578b15e5bd616a17a3eb4885064c",
               "size": 30118812
-            }
-          }
-        },
-        "2.6.1": {
-          "changelog": "# fn-knock 2.6.1\n\n- 支持在多个 Knock 实例之间同步 SSL 证书。每个授权接收端可同步多张证书，并独立选择默认证书。遇到临时网络故障时，系统会自动重试。\n- 事件详情可直接查看触发事件的请求和扫描器命中记录，也可跳转到网关日志，按事件发生时间筛选相关记录。\n- 服务发现列表按首次发现的顺序排列，重启后仍保留原有顺序。支持筛选 HTTP 服务，并自动去除已配置的重复服务。\n- 首次配置 DDNS 或 SSL 时，系统会自动启用对应功能。已有配置仍由用户手动启用，证书续期时会保留原有设置。\n- 修复重复导入证书时可能丢失托管关联的问题，避免已删除的证书从旧版配置中重新导入。\n",
-          "updated_at": "2026-12-14T17:08:34Z",
-          "packages": {
-            "x86": {
-              "download_url": "https://github.com/kci-lnk/fn-knock-turborepo/releases/download/v2.6.1/fn-knock-2.6.1-fnos-amd64.fpk",
-              "sha256": "3ef46b5ad6d263ee5bcb4329625b05b2943944f78c452425bd39dd56fbf5c134",
-              "size": 31138364
-            },
-            "arm": {
-              "download_url": "https://github.com/kci-lnk/fn-knock-turborepo/releases/download/v2.6.1/fn-knock-2.6.1-fnos-arm64.fpk",
-              "sha256": "b21232df72e7bf334c3a873769a04649a226f97836823d4458360ce3276ea2bc",
-              "size": 30047723
             }
           }
         }

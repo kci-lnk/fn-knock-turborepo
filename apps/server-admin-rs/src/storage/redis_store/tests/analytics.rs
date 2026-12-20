@@ -1,6 +1,41 @@
 use super::*;
 
 #[tokio::test]
+async fn traffic_window_separates_the_nearest_prior_timestamp_from_visible_deltas() {
+    let (_dir, store) = open_test_store().await;
+    for ts in [10, 60, 120, 180] {
+        let record = TrafficSnapshotRecord {
+            host: None,
+            stream: None,
+            total_in: ts as f64,
+            total_out: 0.0,
+            error_5xx: 0.0,
+        };
+        store
+            .record_traffic_snapshot("global", &[record], ts, 600)
+            .await
+            .unwrap();
+    }
+    let (prior, points) = store
+        .list_traffic_window("global", "in", 120, 150, None, None)
+        .await
+        .unwrap();
+    assert_eq!(prior, Some(60));
+    assert_eq!(
+        points,
+        vec![TrafficDeltaPoint {
+            ts: 120,
+            delta: 60.0
+        }]
+    );
+    let (prior, _) = store
+        .list_traffic_window("global", "in", 10, 150, None, None)
+        .await
+        .unwrap();
+    assert_eq!(prior, None);
+}
+
+#[tokio::test]
 async fn traffic_diagnostics_distinguish_snapshot_persistence_from_retention_pruning() {
     let (_dir, store) = open_test_store().await;
     let recorder = store.diagnostics();
@@ -40,9 +75,10 @@ async fn traffic_diagnostics_distinguish_snapshot_persistence_from_retention_pru
     }));
     assert!(
         store
-            .list_traffic_points("global", "in", now - 180, now, Some(host), None)
+            .list_traffic_window("global", "in", now - 180, now, Some(host), None)
             .await
             .unwrap()
+            .1
             .is_empty(),
         "named execution must still remove expired traffic points"
     );
@@ -194,11 +230,11 @@ async fn traffic_history_reads_do_not_wait_for_primary_storage_executor() {
 
     let points = tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        store.list_traffic_points("global", "in", 0, 10, None, None),
+        store.list_traffic_window("global", "in", 0, 10, None, None),
     )
     .await;
     release_tx.send(()).expect("release primary executor");
-    let points = points
+    let (_, points) = points
         .expect("analytics read should use its isolated executor")
         .expect("traffic history read");
     assert!(points.is_empty());

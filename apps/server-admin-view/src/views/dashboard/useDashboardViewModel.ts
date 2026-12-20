@@ -50,6 +50,7 @@ const normalizeSeriesData = (value: unknown) => {
     .map((point) => {
       if (!Array.isArray(point)) return null;
       const time = Number(point[0]);
+      if (point[1] == null) return null;
       const amount = Number(point[1]);
       if (!Number.isFinite(time) || !Number.isFinite(amount)) return null;
       return [time, amount] as const;
@@ -100,7 +101,9 @@ export const useDashboardViewModel = ({
   };
 
   const formatBps = (bps: number | null | undefined) =>
-    `${formatBytes(bps)} /s`;
+    bps != null && bps > 0 && bps < 1
+      ? `${Number(bps.toFixed(3))} B/s`
+      : `${formatBytes(bps)}/s`;
 
   const formatNumber = (value: number | null | undefined, fallback = "-") => {
     if (value === null || value === undefined) return fallback;

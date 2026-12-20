@@ -131,7 +131,7 @@ pub(super) fn parse_traffic_points(members: &[String]) -> Vec<TrafficDeltaPoint>
 }
 
 impl Store {
-    pub async fn list_traffic_points(
+    pub async fn list_traffic_window(
         &self,
         user_id: &str,
         direction: &str,
@@ -139,11 +139,13 @@ impl Store {
         to_sec: i64,
         host: Option<&str>,
         stream: Option<&str>,
-    ) -> crate::storage::StorageResult<Vec<TrafficDeltaPoint>> {
+    ) -> crate::storage::StorageResult<(Option<i64>, Vec<TrafficDeltaPoint>)> {
         let key = traffic_key(user_id, direction, host, stream);
         let mut conn = self.conn();
-        let members: Vec<String> = conn.zrangebyscore_analytics(key, from_sec, to_sec).await?;
-        Ok(parse_traffic_points(&members))
+        let (previous_ts, members) = conn
+            .zrangebyscore_analytics(key, from_sec, to_sec, true)
+            .await?;
+        Ok((previous_ts, parse_traffic_points(&members)))
     }
 
     pub async fn list_error5xx_points(
@@ -156,7 +158,9 @@ impl Store {
     ) -> crate::storage::StorageResult<Vec<TrafficDeltaPoint>> {
         let key = error5xx_key(user_id, host, stream);
         let mut conn = self.conn();
-        let members: Vec<String> = conn.zrangebyscore_analytics(key, from_sec, to_sec).await?;
+        let (_, members) = conn
+            .zrangebyscore_analytics(key, from_sec, to_sec, false)
+            .await?;
         Ok(parse_traffic_points(&members))
     }
 

@@ -398,16 +398,29 @@ impl ConnectionManager {
         key: K,
         min_score: i64,
         max_score: i64,
-    ) -> RedisResult<Vec<String>> {
+        include_previous_score: bool,
+    ) -> RedisResult<(Option<i64>, Vec<String>)> {
         let key = key.into_key();
         self.call_analytics(move |conn| {
-            query_strings(
+            let members = query_strings(
                 conn,
                 "SELECT member FROM kv_zset
                  WHERE key = ?1 AND score >= ?2 AND score <= ?3
                  ORDER BY score ASC, member ASC",
                 &[&key, &(min_score as f64), &(max_score as f64)],
-            )
+            )?;
+            let previous = if include_previous_score && !members.is_empty() {
+                conn.query_row(
+                    "SELECT CAST(score AS INTEGER) FROM kv_zset
+                     WHERE key = ?1 AND score < ?2 ORDER BY score DESC LIMIT 1",
+                    params![key, min_score],
+                    |row| row.get(0),
+                )
+                .optional()?
+            } else {
+                None
+            };
+            Ok((previous, members))
         })
         .await
     }

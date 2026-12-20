@@ -24,6 +24,7 @@ export interface TimeSeriesChartProps {
   emptyText?: string;
   minHeight?: number;
   yMin?: number;
+  yTicks?: readonly { value: number; label: string }[];
   showLegend?: boolean;
 }
 
@@ -61,9 +62,7 @@ export function useTimeSeriesChart(props: ResolvedTimeSeriesChartProps) {
   const hasRenderableData = computed(() =>
     hasRenderableTimeSeriesData(alignedData.value),
   );
-  const legendItems = computed(() =>
-    buildTimeSeriesLegendItems(props.series),
-  );
+  const legendItems = computed(() => buildTimeSeriesLegendItems(props.series));
   const shouldShowLegend = computed(
     () => props.showLegend && legendItems.value.length > 1,
   );
@@ -105,12 +104,14 @@ export function useTimeSeriesChart(props: ResolvedTimeSeriesChartProps) {
   };
   const estimateAxisLabelWidth = (label: string) =>
     Math.max(
-      ...label.split("\n").map((line) =>
-        Array.from(line).reduce(
-          (width, char) => width + (char.charCodeAt(0) > 255 ? 12 : 7),
-          0,
+      ...label
+        .split("\n")
+        .map((line) =>
+          Array.from(line).reduce(
+            (width, char) => width + (char.charCodeAt(0) > 255 ? 12 : 7),
+            0,
+          ),
         ),
-      ),
     );
 
   const thinXAxisLabels = (
@@ -121,7 +122,7 @@ export function useTimeSeriesChart(props: ResolvedTimeSeriesChartProps) {
     const visibleLabels = Array.from({ length: labels.length }, () => "");
     let lastRight = Number.NEGATIVE_INFINITY;
     labels.forEach((label, index) => {
-      if (!label) return;
+      if (!label || (props.yTicks && label === labels[index - 1])) return;
       const split = splits[index];
       if (split === undefined) return;
       const x = chart.valToPos(split, "x");
@@ -245,14 +246,35 @@ export function useTimeSeriesChart(props: ResolvedTimeSeriesChartProps) {
     plot.value = null;
   };
 
+  const getTimeAxisPadding = () => {
+    const times = alignedData.value[0];
+    const start = times[0] ?? 0;
+    const end = times[times.length - 1] ?? start;
+    const span = end - start;
+    const date = new Date(end);
+    const edgeLabel =
+      props.timeFormatter?.(end) ??
+      (span >= LONG_RANGE_MS
+        ? formatDay(date)
+        : span >= DAY_MS
+          ? `${formatDay(date)} ${formatClock(date)}`
+          : formatClock(date));
+    return Math.ceil(estimateAxisLabelWidth(edgeLabel) / 2) + 4;
+  };
+
   const createOptions = (): uPlot.Options => {
     const size = getChartSize();
     const colors = getChartColors();
+    const ticks = props.yTicks;
+    const first = ticks?.[0];
+    const last = ticks?.[ticks.length - 1];
+    const customAxis = ticks && first && last && last.value > first.value;
+    const padding = customAxis ? getTimeAxisPadding() : 8;
     return {
       width: size.width,
       height: size.height,
       ms: 1,
-      padding: [8, 8, 0, 0],
+      padding: [8, padding, 0, 0],
       legend: { show: false },
       cursor: {
         drag: { x: false, y: false },
@@ -264,6 +286,7 @@ export function useTimeSeriesChart(props: ResolvedTimeSeriesChartProps) {
         x: { time: true },
         y: {
           range: (_chart, min, max) => {
+            if (customAxis) return [first.value, last.value];
             const floor = props.yMin ?? 0;
             if (!Number.isFinite(min) || !Number.isFinite(max)) {
               return [floor, 1];
@@ -285,10 +308,19 @@ export function useTimeSeriesChart(props: ResolvedTimeSeriesChartProps) {
           stroke: colors.axis,
           grid: { stroke: colors.grid, width: 1 },
           ticks: { show: false },
+          splits: customAxis
+            ? () => ticks.map((tick) => tick.value)
+            : undefined,
           values: (_chart, splits) =>
-            splits.map((value) => formatValue(value)),
+            customAxis
+              ? ticks.map((tick) => tick.label)
+              : splits.map((value) => formatValue(value)),
           size: (_chart, values) =>
-            getTimeSeriesYAxisSize(values, estimateAxisLabelWidth),
+            getTimeSeriesYAxisSize(
+              values,
+              estimateAxisLabelWidth,
+              customAxis ? Math.max(32, padding) : undefined,
+            ),
         },
       ],
       series: [
@@ -299,7 +331,7 @@ export function useTimeSeriesChart(props: ResolvedTimeSeriesChartProps) {
           fill: item.fill ?? `${item.color}14`,
           width: item.width ?? 2,
           spanGaps: true,
-          points: { show: false },
+          points: { show: Boolean(customAxis && item.data.length === 1) },
         })),
       ],
       hooks: {
@@ -332,6 +364,7 @@ export function useTimeSeriesChart(props: ResolvedTimeSeriesChartProps) {
         props.valueFormatter,
         props.timeFormatter,
         props.yMin,
+        props.yTicks,
         props.showLegend,
       ] as const,
     () => void renderPlot(),

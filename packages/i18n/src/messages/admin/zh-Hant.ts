@@ -645,6 +645,7 @@ export const zhHantAdmin = {
     traffic: {
       title: "網路流量走勢",
       description: "時間序列的吞吐變化",
+      empty: "此時間範圍內暫無流量資料",
       ingressSeries: "入站",
       egressSeries: "出站",
     },

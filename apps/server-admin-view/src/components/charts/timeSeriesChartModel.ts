@@ -24,6 +24,7 @@ const Y_AXIS_LABEL_GUTTER = 12;
 export const getTimeSeriesYAxisSize = (
   labels: readonly string[] | null | undefined,
   measureText: (label: string) => number,
+  minimumSize = Y_AXIS_MIN_SIZE,
 ) => {
   // uPlot passes null during its initial axis sizing pass, despite its
   // public TypeScript signature declaring this argument as string[].
@@ -35,7 +36,7 @@ export const getTimeSeriesYAxisSize = (
   }, 0);
 
   return Math.max(
-    Y_AXIS_MIN_SIZE,
+    minimumSize,
     Math.ceil(widestLabel + Y_AXIS_LABEL_GUTTER),
   );
 };

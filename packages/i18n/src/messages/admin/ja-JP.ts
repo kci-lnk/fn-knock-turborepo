@@ -788,6 +788,7 @@ export const jaJPAdmin = {
     traffic: {
       title: "ネットワークトラフィックの傾向",
       description: "スループットの時系列変化",
+      empty: "この期間のトラフィックデータはありません",
       ingressSeries: "受信",
       egressSeries: "送信",
     },

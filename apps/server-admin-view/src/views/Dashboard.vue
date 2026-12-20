@@ -47,6 +47,9 @@ const DashboardThemeDialog = defineAsyncComponent(
 const HumanFriendlyTime = defineAsyncComponent(
   () => import("@admin-shared/components/common/HumanFriendlyTime.vue"),
 );
+const DashboardTrafficChart = defineAsyncComponent(
+  () => import("./dashboard/DashboardTrafficChart.vue"),
+);
 const TimeSeriesChart = defineAsyncComponent(
   () => import("@/components/charts/TimeSeriesChart.vue"),
 );
@@ -272,7 +275,7 @@ watch(showTunnelSection, (visible) => {
             <Skeleton class="h-[300px] w-full rounded-xl" />
           </div>
           <div v-else-if="!isInitializing" class="h-[300px] w-full">
-            <TimeSeriesChart
+            <DashboardTrafficChart
               :series="trafficSeries"
               :value-formatter="formatBps"
               class="h-full w-full"

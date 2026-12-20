@@ -710,6 +710,7 @@ export const zhCNAdmin = {
     traffic: {
       title: "网络流量走势",
       description: "时间序列的吞吐变化",
+      empty: "此时间范围内暂无流量数据",
       ingressSeries: "入站",
       egressSeries: "出站",
     },

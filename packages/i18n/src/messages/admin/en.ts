@@ -787,6 +787,7 @@ export const enAdmin = {
     traffic: {
       title: "Network traffic trend",
       description: "Time-series throughput changes",
+      empty: "No traffic data for this time range",
       ingressSeries: "Ingress",
       egressSeries: "Egress",
     },

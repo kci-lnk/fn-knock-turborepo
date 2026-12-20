@@ -779,6 +779,7 @@ export const koKRAdmin = {
     traffic: {
       title: "네트워크 트래픽 추세",
       description: "시간대별 네트워크 처리량",
+      empty: "이 기간의 트래픽 데이터가 없습니다",
       ingressSeries: "수신",
       egressSeries: "송신",
     },

@@ -87,11 +87,11 @@ async fn stats(
         state
             .storage
             .store
-            .list_traffic_points(&user_id, "in", from_sec, now_sec, host_ref, stream_ref),
+            .list_traffic_window(&user_id, "in", from_sec, now_sec, host_ref, stream_ref),
         state
             .storage
             .store
-            .list_traffic_points(&user_id, "out", from_sec, now_sec, host_ref, stream_ref),
+            .list_traffic_window(&user_id, "out", from_sec, now_sec, host_ref, stream_ref),
         state.storage.store.list_error5xx_points(
             &user_id,
             error_history_from_sec,
@@ -101,7 +101,7 @@ async fn stats(
         )
     );
 
-    let (in_points, out_points, err5xx_points) = match result {
+    let ((prev_in, in_points), (prev_out, out_points), err5xx_points) = match result {
         Ok(value) => value,
         Err(error) => {
             tracing::warn!(%error, "failed to load dashboard traffic metrics");
@@ -154,13 +154,13 @@ async fn stats(
                 "name": dashboard_text(&translator, "inbound"),
                 "type": "line",
                 "showSymbol": false,
-                "data": points_to_bps_data(&in_points, range_sec)
+                "data": points_to_bps_data(&in_points, range_sec, prev_in)
             },
             {
                 "name": dashboard_text(&translator, "outbound"),
                 "type": "line",
                 "showSymbol": false,
-                "data": points_to_bps_data(&out_points, range_sec)
+                "data": points_to_bps_data(&out_points, range_sec, prev_out)
             }
         ]
     });
@@ -794,7 +794,11 @@ fn normalize_active_ip_item(item: &Value) -> Option<Value> {
     }))
 }
 
-fn points_to_bps_data(points: &[TrafficDeltaPoint], range_sec: i64) -> Vec<Value> {
+fn points_to_bps_data(
+    points: &[TrafficDeltaPoint],
+    range_sec: i64,
+    previous_ts: Option<i64>,
+) -> Vec<Value> {
     if points.is_empty() {
         return Vec::new();
     }
@@ -802,13 +806,14 @@ fn points_to_bps_data(points: &[TrafficDeltaPoint], range_sec: i64) -> Vec<Value
     sorted.sort_by_key(|point| point.ts);
 
     if sorted.len() <= MAX_TRAFFIC_CHART_POINTS {
-        let mut last_ts = sorted[0].ts - 1;
+        // A delta without a preceding sample has no measurable duration.
+        let mut last_ts = previous_ts;
         return sorted
             .into_iter()
-            .map(|point| {
-                let dt = (point.ts - last_ts).max(1) as f64;
-                last_ts = point.ts;
-                json!([point.ts * 1000, round3(point.delta / dt)])
+            .filter_map(|point| {
+                let previous = last_ts.replace(point.ts)?;
+                let dt = point.ts.checked_sub(previous)?;
+                (dt > 0).then(|| json!([point.ts * 1000, round3(point.delta / dt as f64)]))
             })
             .collect();
     }
@@ -1372,17 +1377,44 @@ mod tests {
     }
 
     #[test]
-    fn converts_points_to_bps_with_first_point_interval_one() {
-        let points = vec![
-            TrafficDeltaPoint { ts: 10, delta: 5.0 },
+    fn traffic_rates_use_the_actual_interval_across_window_boundaries() {
+        let points = [
             TrafficDeltaPoint {
-                ts: 12,
-                delta: 10.0,
+                ts: 120,
+                delta: 12_288.0,
+            },
+            TrafficDeltaPoint {
+                ts: 150,
+                delta: 3072.0,
             },
         ];
+        let rates = points_to_bps_data(&points, 900, Some(60));
         assert_eq!(
-            points_to_bps_data(&points, 60),
-            vec![json!([10_000, 5.0]), json!([12_000, 5.0])]
+            rates,
+            vec![json!([120_000, 204.8]), json!([150_000, 102.4])]
+        );
+        assert_eq!(points_to_bps_data(&points[1..], 60, Some(120)), rates[1..]);
+        assert_eq!(points_to_bps_data(&points, 900, None), rates[1..]);
+        assert!(points_to_bps_data(&points[..1], 900, None).is_empty());
+        assert_eq!(sum_points(&points), 15_360.0);
+    }
+
+    #[test]
+    fn traffic_baseline_does_not_change_bucketing() {
+        let mut points: Vec<_> = (1..=MAX_TRAFFIC_CHART_POINTS as i64)
+            .map(|ts| TrafficDeltaPoint { ts, delta: 2.0 })
+            .collect();
+        assert_eq!(
+            points_to_bps_data(&points, 600, Some(0)).len(),
+            MAX_TRAFFIC_CHART_POINTS
+        );
+        points.push(TrafficDeltaPoint {
+            ts: 301,
+            delta: 1.0,
+        });
+        assert_eq!(
+            points_to_bps_data(&points, 600, Some(0)),
+            points_to_bps_data(&points, 600, None)
         );
     }
 

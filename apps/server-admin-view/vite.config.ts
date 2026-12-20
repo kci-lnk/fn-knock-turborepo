@@ -123,7 +123,6 @@ const isCriticalHtmlPreload = (dependency: string) => {
     name.startsWith("_plugin-vue_export-helper-") ||
     name.startsWith("rolldown-runtime-") ||
     name.startsWith("preload-helper-") ||
-    name.startsWith("framework-") ||
     name.startsWith("dashboard-core-") ||
     name.startsWith("interaction-vendor-") ||
     name.startsWith("config-") ||
@@ -178,7 +177,8 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         manualChunks(id) {
-          if (isFrameworkChunk(id)) return "framework";
+          // Share one request and compression context for the initial dashboard.
+          if (isFrameworkChunk(id)) return "dashboard-core";
           if (isConfigChunk(id)) return "config";
           // Sidebar triggers need the tooltip context before opening. Keep
           // it out of the larger, deferred interaction bundle.

@@ -430,6 +430,7 @@ pub struct EventsResult {
 #[serde(rename_all = "snake_case")]
 pub enum TerminalErrorCode {
     FeatureDisabled,
+    TerminalLanRequired,
     ResourceBusy,
     InvalidRequest,
     TargetNotFound,

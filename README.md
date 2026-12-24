@@ -56,7 +56,11 @@ Cloudflare Tunnel 手工接入时，请将 Cloudflare 控制台中的 HTTP Servi
 Web 终端继续支持管理员显式配置并确认主机指纹的 SSH 目标。完整 FPK、通用 Linux、macOS 与 OpenWrt 还可选择启用本机 PTY；本机终端默认关闭，并始终使用 fn-knock 服务的有效 UID/GID，服务以 root 运行时终端同样拥有 root 权限。FPK Lite、Synology、Docker、Windows 和开发模式不提供本机终端。
 
 > [!WARNING]
-> 启用前请核对界面显示的服务身份、Shell 与初始目录。本机终端不会降权、切换用户或通过 localhost SSH；浏览器关闭后会话仍在进程内运行，但 fn-knock 重启会结束会话。完整 FPK 的终端请求只允许通过 `index.cgi` 转发到 `127.0.0.1` 的 Rust 服务，绝不接入飞牛统一网关、Go/gRPC 路由或 WebSocket。
+> 启用前请核对界面显示的服务身份、Shell 与初始目录。本机终端不会降权、切换用户或通过 localhost SSH；浏览器关闭后会话仍在进程内运行，但 fn-knock 重启会结束会话。fnOS 上的 Web 终端由 `index.cgi` 转发到本机 Rust 服务，不接入飞牛统一网关、Go/gRPC 路由或 WebSocket。
+
+**仅限内网访问（fnOS 标准版和 Lite）** 在「系统设置 → 功能 → Web 终端」中默认关闭。只有从 NAS 直连的局域网访问才能修改。启用时会断开所有终端连接并取消文件传输，持久会话可从内网重新连接。启用后，非直连或无法确认来源的请求看不到终端入口，相关接口返回 403。恢复备份或清空应用数据不会解除本机限制。
+
+只有通过应用私有 Unix 套接字传递的 CGI `REMOTE_ADDR` 参与判断。回环 HTTP 请求、浏览器提交的转发头和缺失的来源都不能获得内网权限。部分 fnOS 版本只提供 `@`，此时开关置灰，已有策略保持不变。应用不会修改系统 Nginx。若另一台同网段设备代外网转发请求，系统可能将其识别为内网设备，请勿将此开关作为防止所有反代访问的唯一措施。
 
 ## 架构
 

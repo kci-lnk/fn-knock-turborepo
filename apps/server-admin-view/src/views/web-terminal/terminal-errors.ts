@@ -6,6 +6,7 @@ import type {
 
 const terminalErrorCodes = new Set<TerminalErrorCode>([
   "feature_disabled",
+  "terminal_lan_required",
   "invalid_request",
   "target_not_found",
   "session_not_found",
@@ -49,6 +50,7 @@ export type TerminalRequestError = {
 
 const terminalErrorTranslationKeys: Partial<Record<TerminalErrorCode, string>> =
   {
+    terminal_lan_required: "admin.webTerminalSettings.lanRequired",
     feature_disabled: "admin.webTerminalSettings.disabled",
     local_terminal_unsupported:
       "admin.webTerminal.terminalError.localTerminalUnsupported",

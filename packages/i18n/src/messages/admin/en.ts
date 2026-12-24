@@ -4,6 +4,16 @@ export const enAdmin = {
     enabled: "Enable Web Terminal",
     enabledHint:
       "Disabling and saving immediately ends all SSH and local terminal sessions.",
+    lanOnly: "Restrict access to the local network",
+    lanHint:
+      "When enabled, only devices on a network directly connected to the NAS can use Web Terminal. A reverse proxy on the same subnet may appear local.",
+    lanRequired: "Connect to the local network to change this setting.",
+    lanUnavailable:
+      "fnOS did not provide a verifiable client address. This setting cannot be changed.",
+    lanRelax:
+      "After saving, authorized users can also access Web Terminal from outside the local network.",
+    lanDisconnect:
+      "Saving disconnects all terminals and cancels file transfers. Persistent sessions keep running. Reconnect from the local network.",
     cancel: "Cancel",
     save: "Save",
     saving: "Saving…",

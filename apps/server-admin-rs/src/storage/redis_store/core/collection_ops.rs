@@ -198,11 +198,22 @@ impl Store {
         Ok(keys)
     }
 
+    #[cfg(test)]
     pub async fn clear_all_keys(&self) -> crate::storage::StorageResult<usize> {
+        self.clear_keys_with_retained_value(None).await
+    }
+
+    pub(crate) async fn clear_keys_with_retained_value(
+        &self,
+        retained: Option<(&str, String)>,
+    ) -> crate::storage::StorageResult<usize> {
         let mut conn = self.conn();
-        let (cleared_keys, _): (usize, ()) = redis::pipe()
-            .query_async_replacing_prefix(&mut conn, "")
-            .await?;
+        let mut pipe = redis::pipe();
+        if let Some((key, value)) = retained {
+            pipe.set(key, value).ignore();
+        }
+        let (cleared_keys, _): (usize, ()) =
+            pipe.query_async_replacing_prefix(&mut conn, "").await?;
         self.typed.typed_docker_admin.rebuild_from_legacy().await?;
         self.typed.typed_event_dedupe.rebuild_from_legacy().await?;
         self.rebuild_typed_system_events_from_legacy().await?;

@@ -5,6 +5,14 @@ export const zhHantAdmin = {
     description: "管理 Web 終端的啟用狀態。",
     enabled: "啟用 Web 終端",
     enabledHint: "關閉並儲存後，將立即結束所有 SSH 和本機終端工作階段。",
+    lanOnly: "僅限內網存取",
+    lanHint:
+      "開啟後，只有 NAS 直連區域網路內的裝置可以使用 Web 終端。同網段的反向代理仍可能被識別為內網裝置。",
+    lanRequired: "請在區域網路環境下修改此設定。",
+    lanUnavailable: "飛牛未提供可驗證的用戶端位址，無法修改此設定。",
+    lanRelax: "儲存後，擁有存取權限的使用者也可以從外網使用 Web 終端。",
+    lanDisconnect:
+      "儲存後，所有終端連線將中斷，檔案傳輸將取消。持續性工作階段仍會執行，可在內網重新連線。",
     cancel: "取消",
     save: "儲存",
     saving: "儲存中…",

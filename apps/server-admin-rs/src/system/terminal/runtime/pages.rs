@@ -115,6 +115,28 @@ impl TerminalRuntime {
             .await
     }
 
+    // Caller holds the feature policy writer. No new page, attachment or
+    // controller can be admitted between invalidation and session cleanup.
+    pub(in crate::system::terminal) async fn revoke_all_connections(&self) {
+        self.pages.lock().await.clear();
+        self.clear_verifications().await;
+        let sessions = self
+            .sessions
+            .read()
+            .await
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        for session in sessions {
+            let _api = session.api_operation.lock().await;
+            let mut state = session.state.lock().await;
+            state.attachments.clear();
+            state.controller_id = None;
+            state.cancel_file_operations();
+        }
+        self.cleanup_pages().await;
+    }
+
     pub(super) async fn cleanup_pages(&self) {
         let tasks = {
             let sessions = self
@@ -314,6 +336,43 @@ mod tests {
         assert_eq!(runtime.list().await.sessions.len(), 1);
         runtime.release_page(&page.id).await;
         assert_eq!(closed.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn lan_policy_revokes_all_pages_legacy_attachments_and_transfers_but_preserves_shell() {
+        let runtime = TerminalRuntime::new();
+        let page = runtime.register_page().await.unwrap();
+        let (session, closed) = running(&runtime).await;
+        let owner = runtime
+            .create_page_attachment(&session.id, None, None, Some(&page.id))
+            .await
+            .unwrap();
+        let old = runtime
+            .create_attachment(&session.id, None, None)
+            .await
+            .unwrap();
+        let transfer = runtime
+            .session(&session.id)
+            .await
+            .unwrap()
+            .state
+            .lock()
+            .await
+            .file_cancel
+            .child_token();
+        runtime.revoke_all_connections().await;
+        assert!(runtime.heartbeat_page(&page.id).await.is_err());
+        assert!(runtime.session_for_attachment(&old.id).await.is_err());
+        assert!(runtime.session_for_attachment(&owner.id).await.is_err());
+        assert!(transfer.is_cancelled());
+        assert_eq!(closed.load(Ordering::SeqCst), 0);
+        assert!(
+            runtime
+                .create_attachment(&session.id, None, None)
+                .await
+                .is_ok()
+        );
+        runtime.shutdown_all().await;
     }
 
     #[tokio::test]

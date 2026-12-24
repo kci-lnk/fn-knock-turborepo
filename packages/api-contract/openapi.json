@@ -25190,6 +25190,7 @@
       "TerminalErrorCode": {
         "enum": [
           "feature_disabled",
+          "terminal_lan_required",
           "resource_busy",
           "invalid_request",
           "target_not_found",
@@ -27368,8 +27369,26 @@
       },
       "WebTerminalSettings": {
         "properties": {
+          "canChangeLanOnly": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "enabled": {
             "type": "boolean"
+          },
+          "lanOnly": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "lanSourceUnavailable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "revision": {
             "type": "string"
@@ -27385,6 +27404,12 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          },
+          "lanOnly": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "revision": {
             "type": "string"

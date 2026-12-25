@@ -111,7 +111,7 @@ pub(super) async fn check(state: &AppState, device: &Device) -> anyhow::Result<E
     }
     Ok(if !live.is_empty() {
         Evidence::Reachable(live.into_iter().collect())
-    } else if !host::defaults().await?.contains(&device.name) {
+    } else if !discovery::defaults().await?.contains(&device.name) {
         Evidence::Missing
     } else if incomplete {
         Evidence::Inconclusive

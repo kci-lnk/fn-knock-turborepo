@@ -1,103 +1,14 @@
 //! Keep host operations narrow: no shell, no profile edits, no device down/up.
+use super::discovery::{ip, output};
 use super::*;
 use anyhow::{Context, ensure};
-use tokio::process::Command;
 
 const NM: &str = "org.freedesktop.NetworkManager";
 const ROOT: &str = "/org/freedesktop/NetworkManager";
-const IP: &str = "/usr/sbin/ip";
-const NMCLI: &str = "/usr/bin/nmcli";
-
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, Deserialize)]
-pub(super) struct Device {
-    pub name: String,
-    pub uuid: String,
-    pub mac: String,
-}
 
 pub(super) fn supported(state: &AppState) -> bool {
     let profile = crate::runtime_profile::get_runtime_profile(state);
     profile.deployment_target == "fpk" && profile.is_linux && profile.is_root_process
-}
-
-async fn output(program: &str, args: &[&str]) -> anyhow::Result<String> {
-    let result = tokio_time::timeout(
-        Duration::from_secs(5),
-        Command::new(program)
-            .env("LC_ALL", "C")
-            .args(args)
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await??;
-    ensure!(
-        result.status.success(),
-        "{program} returned {}",
-        result.status
-    );
-    Ok(String::from_utf8(result.stdout)?.trim().to_owned())
-}
-
-async fn ip(args: &[&str]) -> anyhow::Result<Vec<Value>> {
-    Ok(serde_json::from_str(&output(IP, args).await?)?)
-}
-
-pub(super) fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() < 16
-        && name.as_bytes()[0].is_ascii_alphanumeric()
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
-}
-
-pub(super) async fn devices() -> anyhow::Result<Vec<Device>> {
-    let mut devices = vec![];
-    let lines = output(
-        NMCLI,
-        &["-t", "-f", "DEVICE,TYPE,STATE,CON-UUID", "device", "status"],
-    )
-    .await?;
-    for line in lines.lines() {
-        let parts: Vec<_> = line.split(':').collect();
-        let [name, "ethernet", "connected", uuid] = parts.as_slice() else {
-            continue;
-        };
-        if !valid_name(name) || Uuid::parse_str(uuid).is_err() {
-            continue;
-        }
-        let base = std::path::Path::new("/sys/class/net").join(name);
-        if !base.join("device").exists() || base.join("master").exists() {
-            continue;
-        }
-        let mac = fs::read_to_string(base.join("address"))?.trim().to_owned();
-        if mac.len() != 17 || !mac.bytes().all(|b| b == b':' || b.is_ascii_hexdigit()) {
-            continue;
-        }
-        if output(
-            NMCLI,
-            &["-g", "ipv6.method", "connection", "show", "uuid", uuid],
-        )
-        .await?
-            != "auto"
-        {
-            continue;
-        }
-        devices.push(Device {
-            name: name.to_string(),
-            uuid: uuid.to_string(),
-            mac,
-        });
-    }
-    Ok(devices)
-}
-
-pub(super) async fn defaults() -> anyhow::Result<BTreeSet<String>> {
-    Ok(ip(&["-j", "-6", "route", "show", "default"])
-        .await?
-        .iter()
-        .filter_map(|route| route["dev"].as_str().map(str::to_owned))
-        .collect())
 }
 
 pub(super) async fn addresses(device: &Device) -> anyhow::Result<Vec<Ipv6Addr>> {

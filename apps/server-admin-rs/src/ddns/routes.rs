@@ -164,6 +164,13 @@ struct TargetEnabledBody {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StatusQuery {
+    #[serde(default)]
+    refresh_recovery_interfaces: bool,
+}
+
+#[derive(Deserialize)]
 struct LogsQuery {
     limit: Option<String>,
 }
@@ -299,8 +306,11 @@ pub(super) fn reload_ddns_schedule(state: &AppState) {
     recovery::notify(state);
 }
 
-#[utoipa::path(get, path = "/api/admin/ddns/status", tag = "ddns", operation_id = "get_api_admin_ddns_status", responses((status = 200, description = "DDNS status")))]
-async fn get_status(State(state): State<AppState>) -> Response {
+#[utoipa::path(get, path = "/api/admin/ddns/status", tag = "ddns", operation_id = "get_api_admin_ddns_status", params(("refreshRecoveryInterfaces" = Option<bool>, Query, description = "Refresh the read-only IPv6 recovery interface list without running a connectivity check.")), responses((status = 200, description = "DDNS status")))]
+async fn get_status(State(state): State<AppState>, Query(query): Query<StatusQuery>) -> Response {
+    if query.refresh_recovery_interfaces {
+        recovery::refresh_interfaces(&state).await;
+    }
     let translator = Translator::from_state(&state).await;
     match build_ddns_status(&state, &translator).await {
         Ok(status) => response::ok(status).into_response(),

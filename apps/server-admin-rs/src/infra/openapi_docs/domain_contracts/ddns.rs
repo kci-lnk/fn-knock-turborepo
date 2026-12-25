@@ -398,6 +398,8 @@ pub(super) struct DdnsRecoveryData {
     interface_name: String,
     detected: String,
     interfaces: Vec<String>,
+    excluded_interfaces: Option<HashMap<String, String>>,
+    discovery_error: Option<String>,
     phase: String,
     checked_at: Option<i64>,
     cooldown_until: Option<i64>,

@@ -9700,7 +9700,11 @@ export interface components {
             /** Format: int64 */
             cooldownUntil?: number | null;
             detected: string;
+            discoveryError?: string | null;
             enabled: boolean;
+            excludedInterfaces?: {
+                [key: string]: string;
+            } | null;
             interfaceName: string;
             interfaces: string[];
             lastResult?: string | null;
@@ -21911,7 +21915,10 @@ export interface operations {
     };
     get_api_admin_ddns_status: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Refresh the read-only IPv6 recovery interface list without running a connectivity check. */
+                refreshRecoveryInterfaces?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;

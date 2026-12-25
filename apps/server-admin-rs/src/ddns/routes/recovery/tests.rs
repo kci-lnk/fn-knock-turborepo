@@ -100,9 +100,9 @@ async fn rejects_non_fpk_settings_without_invoking_host() {
         .await
         .is_err()
     );
-    assert!(!host::valid_name("-all"));
-    assert!(!host::valid_name("../etc"));
-    assert!(host::valid_name("ens33"));
+    assert!(!discovery::valid_name("-all"));
+    assert!(!discovery::valid_name("../etc"));
+    assert!(discovery::valid_name("ens33"));
 }
 
 #[test]
@@ -260,4 +260,65 @@ async fn recovery_retry_waits_for_busy_ddns_without_reactivating() {
     store.set_string_value(DDNS_ENABLED, "false").await.unwrap();
     rounds.retry_ddns(&state).await.unwrap();
     assert!(!rounds.retry_pending);
+}
+
+#[tokio::test]
+async fn disabled_recovery_retries_empty_discovery_after_one_minute() {
+    let (_dir, state) = super::super::tests::ddns_test_state().await;
+    let mut rounds = Rounds::default();
+    let before = now();
+    tick(&state, &mut rounds, false, async {
+        Ok(discovery::Scan::default())
+    })
+    .await
+    .unwrap();
+    assert!((before + 60..=now() + 60).contains(&rounds.next));
+    let next = rounds.next;
+    tick(&state, &mut rounds, true, async {
+        anyhow::bail!("unexpected early scan")
+    })
+    .await
+    .unwrap();
+    assert_eq!(rounds.next, next);
+    assert_eq!(rounds.failed, 0);
+    let data = state.ddns_recovery_status.read().await;
+    assert_eq!(data["enabled"], false);
+    assert_eq!(data["interfaces"], json!([]));
+    assert_eq!(data["phase"], "idle");
+    assert!(data["checkedAt"].is_null());
+}
+
+#[test]
+fn status_scan_is_opt_in() {
+    let parse = |v| {
+        serde_json::from_value::<StatusQuery>(v)
+            .unwrap()
+            .refresh_recovery_interfaces
+    };
+    assert!(!parse(json!({})));
+    assert!(parse(json!({"refreshRecoveryInterfaces":true})));
+}
+
+#[tokio::test]
+async fn empty_manual_scan_during_long_wait_retries_discovery_only() {
+    let (_dir, state) = super::super::tests::ddns_test_state().await;
+    let next = now() + PERIOD;
+    let mut rounds = Rounds {
+        next,
+        failed: 2,
+        ..Default::default()
+    };
+    *state.ddns_recovery_status.write().await = json!({
+        "phase":"healthy", "interfaces":[], "discoveryError":"routes"
+    });
+    tick(&state, &mut rounds, false, async {
+        Ok(discovery::Scan::default())
+    })
+    .await
+    .unwrap();
+    let data = state.ddns_recovery_status.read().await;
+    assert!(data["discoveryError"].is_null());
+    assert_eq!(data["phase"], "healthy");
+    assert_eq!(rounds.next, next);
+    assert_eq!(rounds.failed, 2);
 }

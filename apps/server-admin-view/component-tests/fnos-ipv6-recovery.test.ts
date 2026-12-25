@@ -147,6 +147,7 @@ it("can disable the saved setting when NetworkManager is unavailable", async () 
       ipv6Recovery: {
         enabled: true,
         phase: "blocked",
+        discoveryError: "networkManager",
         interfaceName: "ens33",
         detected: "",
         interfaces: [],
@@ -154,6 +155,8 @@ it("can disable the saved setting when NetworkManager is unavailable", async () 
     } as DDNSStatusPayload);
     await page.get('button[aria-label="Refresh"]').trigger("click");
     await flushPromises();
+    expect(page.get('[role="alert"]').text()).toContain("nmcli");
+    expect(page.text()).not.toContain("No eligible interface");
     await page.get("#ddns-recovery").trigger("click");
     await flushPromises();
     await page
@@ -167,5 +170,46 @@ it("can disable the saved setting when NetworkManager is unavailable", async () 
     expect(page.get("#ddns-recovery").attributes("disabled")).toBeDefined();
   } finally {
     page.unmount();
+  }
+});
+
+it("rescans on entry and refresh, but only reads cached status on the timer", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const { page, save } = setup();
+  try {
+    await flushPromises();
+    const status = vi.mocked(DDNSAPI.getStatus);
+    expect(status).toHaveBeenCalledWith({ refreshRecoveryInterfaces: true });
+    status.mockResolvedValueOnce({
+      ipv6Recovery: {
+        enabled: false,
+        phase: "idle",
+        interfaceName: "",
+        detected: "",
+        interfaces: [],
+        excludedInterfaces: { eth0: "member", eth1: "manual", eth2: "manual" },
+      },
+    } as DDNSStatusPayload);
+    await vi.advanceTimersByTimeAsync(15000);
+    await flushPromises();
+    expect(status).toHaveBeenLastCalledWith(undefined);
+    expect(page.get("#ddns-recovery").attributes("disabled")).toBeDefined();
+    const alert = page.get('[role="alert"]').text();
+    expect(alert).toContain("eth0");
+    expect(alert).toContain("Member of a bridge");
+    expect(alert).toContain("eth1, eth2");
+    expect(alert).toContain("Manual IPv6 configuration");
+
+    await page.get('button[aria-label="Refresh"]').trigger("click");
+    await flushPromises();
+    expect(status).toHaveBeenLastCalledWith({
+      refreshRecoveryInterfaces: true,
+    });
+    expect(page.get("#ddns-recovery").attributes("disabled")).toBeUndefined();
+    expect(page.find('[role="alert"]').exists()).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+  } finally {
+    page.unmount();
+    vi.useRealTimers();
   }
 });

@@ -7886,8 +7886,26 @@
           "detected": {
             "type": "string"
           },
+          "discoveryError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "enabled": {
             "type": "boolean"
+          },
+          "excludedInterfaces": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "interfaceName": {
             "type": "string"
@@ -39858,6 +39876,17 @@
       "get": {
         "description": "管理 DDNS 提供者、目标、网络接口、日志和任务状态。。`GET /api/admin/ddns/status` 用于读取当前状态、配置或导出内容，不会主动修改服务配置。 该操作不要求 JSON 请求体。 成功响应通常使用标准管理端 JSON 信封，具体 `data` 结构请查看响应 schema。",
         "operationId": "get_api_admin_ddns_status",
+        "parameters": [
+          {
+            "description": "Refresh the read-only IPv6 recovery interface list without running a connectivity check.",
+            "in": "query",
+            "name": "refreshRecoveryInterfaces",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {

@@ -50,6 +50,20 @@ const dirty = computed(
     enabled.value !== status.value?.enabled ||
     (enabled.value && device.value !== status.value?.interfaceName),
 );
+const exclusions = computed(() => {
+  const groups = new Map<string, string[]>();
+  for (const [name, reason] of Object.entries(
+    status.value?.excludedInterfaces ?? {},
+  )) {
+    const names = groups.get(reason) ?? [];
+    names.push(name);
+    groups.set(reason, names);
+  }
+  return Array.from(groups, ([reason, names]) => ({
+    reason,
+    names: names.join(", "),
+  }));
+});
 const saveLabel = computed(() =>
   saving.value
     ? "admin.ddns.saving"
@@ -77,7 +91,11 @@ async function load(manual = false) {
   if (loading.value || saving.value) return;
   loading.value = true;
   try {
-    const next = (await DDNSAPI.getStatus()).ipv6Recovery;
+    const next = (
+      await DDNSAPI.getStatus(
+        manual ? { refreshRecoveryInterfaces: true } : undefined,
+      )
+    ).ipv6Recovery;
     const keep = !!status.value && dirty.value;
     status.value = next;
     if (!keep) reset();
@@ -241,19 +259,43 @@ onUnmounted(() => clearInterval(timer));
               >
             </Select>
           </div>
-          <p
+          <div
             v-if="!valid || !status.interfaces.length"
             role="alert"
-            class="text-sm text-destructive"
+            class="space-y-2 text-sm leading-relaxed"
           >
-            {{
-              t(
-                status.interfaces.length
-                  ? "admin.ddns.recovery.blocked"
-                  : "admin.ddns.recovery.noInterface",
-              )
-            }}
-          </p>
+            <p class="text-destructive">
+              {{
+                t(
+                  status.discoveryError
+                    ? "admin.ddns.recovery.discovery." + status.discoveryError
+                    : status.interfaces.length
+                      ? "admin.ddns.recovery.blocked"
+                      : "admin.ddns.recovery.noInterface",
+                )
+              }}
+            </p>
+            <template v-if="!status.discoveryError">
+              <p class="text-muted-foreground">
+                {{ t("admin.ddns.recovery.requirements") }}
+              </p>
+              <ul
+                v-if="exclusions.length"
+                class="space-y-1 text-muted-foreground"
+              >
+                <li
+                  v-for="item in exclusions"
+                  :key="item.reason"
+                  class="wrap-anywhere"
+                >
+                  <span class="font-medium text-foreground">{{
+                    item.names
+                  }}</span>
+                  · {{ t("admin.ddns.recovery.excluded." + item.reason) }}
+                </li>
+              </ul>
+            </template>
+          </div>
           <div
             v-if="enabled"
             class="flex gap-2.5 rounded-lg border border-amber-500/25 bg-amber-500/5 px-4 py-3 text-sm leading-relaxed text-amber-950 dark:text-amber-100"

@@ -2,10 +2,11 @@
 //! perform privileged actions or increment the number of failed rounds.
 use super::*;
 use anyhow::{Context, ensure};
-use host::Device;
+use discovery::Device;
 use probe::Evidence;
 use serde::Serialize;
 
+mod discovery;
 mod host;
 mod probe;
 #[cfg(test)]
@@ -46,7 +47,7 @@ pub(super) async fn validate(state: &AppState, update: Update) -> anyhow::Result
     ensure!(host::supported(state), "unsupported runtime");
     let device = if update.enabled {
         Some(
-            host::devices()
+            discovery::devices()
                 .await?
                 .into_iter()
                 .find(|d| d.name == update.interface_name)
@@ -88,10 +89,31 @@ fn snapshot(cfg: &Config, previous: &Value) -> Value {
     json!({
         "enabled": cfg.enabled,
         "interfaceName": cfg.device.as_ref().map(|d| d.name.as_str()).unwrap_or(""),
-        "phase": if previous.is_null() { "blocked" } else { "idle" },
+        "phase": if previous["revision"].is_null() { "blocked" } else { "idle" },
         "detected": previous["detected"].as_str().unwrap_or(""),
         "interfaces": previous["interfaces"].as_array().cloned().unwrap_or_default(),
+        "excludedInterfaces": previous["excludedInterfaces"],
+        "discoveryError": previous["discoveryError"],
     })
+}
+
+async fn scan_interfaces(
+    state: &AppState,
+    scan: impl Future<Output = anyhow::Result<discovery::Scan>>,
+) -> anyhow::Result<Vec<Device>> {
+    let _guard = state.ddns_recovery_scan.lock().await;
+    let result = scan.await;
+    discovery::publish(&mut *state.ddns_recovery_status.write().await, result)
+}
+
+pub(super) async fn refresh_interfaces(state: &AppState) {
+    if supported(state)
+        && let Err(err) = scan_interfaces(state, discovery::scan()).await
+    {
+        // The status response includes the failed stage so the page can
+        // still show the persisted switch and allow disabling recovery.
+        tracing::warn!(%err, "DDNS IPv6 interface refresh failed");
+    }
 }
 
 pub(super) async fn status(state: &AppState) -> Value {
@@ -159,7 +181,7 @@ async fn active(state: &AppState, d: &Device) -> anyhow::Result<bool> {
     {
         return Ok(false);
     }
-    let routes = host::defaults().await?;
+    let routes = discovery::defaults().await?;
     let auto = routes.is_empty() || (routes.len() == 1 && routes.contains(&d.name));
     let tr = Translator::from_state(state).await;
     Ok(list_targets(state)
@@ -201,7 +223,7 @@ pub(super) async fn retry_scope(state: &AppState) -> anyhow::Result<RetryScope> 
     let (device, _) = verified(state)
         .await
         .context("recovery addresses expired")?;
-    let routes = host::defaults().await?;
+    let routes = discovery::defaults().await?;
     let auto = routes.len() == 1 && routes.contains(&device.name);
     Ok(RetryScope { device, auto })
 }
@@ -211,9 +233,9 @@ pub(super) async fn live_source(
     target: &DDNSTargetRecord,
 ) -> Option<(String, IpAddr)> {
     let (d, data) = verified(state).await?;
-    let routes = host::defaults().await.ok()?;
+    let routes = discovery::defaults().await.ok()?;
     if !matches_target(target, &d, routes.len() == 1 && routes.contains(&d.name))
-        || !host::devices().await.ok()?.contains(&d)
+        || !discovery::devices().await.ok()?.contains(&d)
     {
         return None;
     }
@@ -389,7 +411,7 @@ async fn current(state: &AppState, cfg: &Config, d: &Device) -> anyhow::Result<b
     Ok(!state.shutdown.is_cancelled()
         && config(state).await? == *cfg
         && active(state, d).await?
-        && host::devices().await?.contains(d))
+        && discovery::devices().await?.contains(d))
 }
 
 #[derive(Debug, PartialEq)]
@@ -499,7 +521,12 @@ async fn refresh(state: &AppState, cfg: &Config, d: &Device) -> anyhow::Result<O
     }
 }
 
-async fn tick(state: &AppState, rounds: &mut Rounds, woken: bool) -> anyhow::Result<()> {
+async fn tick(
+    state: &AppState,
+    rounds: &mut Rounds,
+    woken: bool,
+    scan: impl Future<Output = anyhow::Result<discovery::Scan>>,
+) -> anyhow::Result<()> {
     let cfg = config(state).await?;
     let at = now();
     let changed = cfg.revision != rounds.revision;
@@ -510,13 +537,19 @@ async fn tick(state: &AppState, rounds: &mut Rounds, woken: bool) -> anyhow::Res
         };
     }
     if !changed && at < rounds.next && (!woken || !cfg.enabled || at < rounds.last + RETRY) {
+        // A manual refresh can empty a previously populated list while the
+        // worker is waiting for its next probe. Only retry discovery on the
+        // minute timer here. Preserve the probe deadline and failure count.
+        let retry = !woken
+            && state.ddns_recovery_status.read().await["interfaces"]
+                .as_array()
+                .is_some_and(Vec::is_empty);
+        if retry && let Err(err) = scan_interfaces(state, scan).await {
+            tracing::warn!(%err, "DDNS IPv6 interface retry failed");
+        }
         return Ok(());
     }
-    let devices = host::devices().await?;
-    let defaults = host::defaults().await?;
-    let detected = devices
-        .iter()
-        .find(|d| defaults.len() == 1 && defaults.contains(&d.name));
+    let devices = scan_interfaces(state, scan).await?;
     let device = cfg.device.as_ref();
     let mut data = state.ddns_recovery_status.write().await;
     if data["revision"] != cfg.revision {
@@ -524,12 +557,10 @@ async fn tick(state: &AppState, rounds: &mut Rounds, woken: bool) -> anyhow::Res
         data["phase"] = json!("idle");
         data["revision"] = json!(cfg.revision);
     }
-    data["detected"] = json!(detected.map(|d| d.name.as_str()).unwrap_or(""));
-    data["interfaces"] = json!(devices.iter().map(|d| &d.name).collect::<Vec<_>>());
     drop(data);
     let Some(d) = device.filter(|_| cfg.enabled) else {
         state.ddns_recovery_status.write().await["phase"] = json!("idle");
-        rounds.next = at + PERIOD;
+        rounds.next = at + if devices.is_empty() { RETRY } else { PERIOD };
         return Ok(());
     };
     if !devices.contains(d) || !active(state, d).await? {
@@ -644,7 +675,7 @@ pub(super) fn start(state: &AppState) {
         loop {
             let result = tokio::select! {
                 _ = worker.shutdown.cancelled() => break,
-                result = tick(&worker, &mut rounds, woken) => result,
+                result = tick(&worker, &mut rounds, woken, discovery::scan()) => result,
             };
             if let Err(err) = result {
                 tracing::warn!(%err, "DDNS IPv6 recovery paused");

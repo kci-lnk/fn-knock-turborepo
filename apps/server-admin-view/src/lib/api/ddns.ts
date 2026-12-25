@@ -56,8 +56,10 @@ type DdnsPollQuery = NonNullable<
 >;
 
 export const DDNSAPI = {
-  async getStatus(): Promise<DDNSStatusPayload> {
-    const res = await apiClient.get("/ddns/status");
+  async getStatus(
+    params?: ApiContractOperations["get_api_admin_ddns_status"]["parameters"]["query"],
+  ): Promise<DDNSStatusPayload> {
+    const res = await apiClient.get("/ddns/status", { params });
     return res.data.data;
   },
   async toggle(enabled: boolean): Promise<void> {

@@ -131,7 +131,7 @@
 
       <main
         id="main-content"
-        class="flex-1 w-full min-w-0"
+        class="flex w-full min-w-0 flex-1 flex-col"
         :aria-busy="isRouteNavigating"
         tabindex="-1"
       >
@@ -159,18 +159,21 @@
             <span>{{ t("common.pageSwitching") }}</span>
           </div>
         </div>
-        <RouteContentBoundary
-          v-if="!configStore.isLoading && !configStore.isError"
-          :reset-key="route.fullPath"
-        />
-        <div
-          v-else-if="configStore.isLoading"
-          class="flex h-full min-h-[400px] items-center justify-center"
-          aria-hidden="true"
-        >
+        <!-- Full-height pages fill the space remaining below the banners. -->
+        <div class="min-w-0 grow shrink-0">
+          <RouteContentBoundary
+            v-if="!configStore.isLoading && !configStore.isError"
+            :reset-key="route.fullPath"
+          />
           <div
-            class="h-8 w-8 animate-spin rounded-full border-b-2 border-primary"
-          ></div>
+            v-else-if="configStore.isLoading"
+            class="flex h-full min-h-[400px] items-center justify-center"
+            aria-hidden="true"
+          >
+            <div
+              class="h-8 w-8 animate-spin rounded-full border-b-2 border-primary"
+            ></div>
+          </div>
         </div>
       </main>
     </div>

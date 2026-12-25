@@ -14,7 +14,11 @@ import {
   DEFAULT_GROUP_BY_BY_EVENT_TYPE,
   SYSTEM_EVENT_TYPE_OPTIONS,
 } from "../src/views/event-center/constants";
-import { resolveSystemEventOrigins } from "../src/views/event-center/systemEventDescription";
+import {
+  resolveSystemEventOrigins,
+  systemEventLevelBadgeClass,
+  systemEventTypeTextClass,
+} from "../src/views/event-center/systemEventDescription";
 import { useSystemEventDisplay } from "../src/views/event-center/useSystemEventDisplay";
 
 const visibilityEvent: SystemEventRecord = {
@@ -56,6 +60,33 @@ const terminalAuditEvent: SystemEventRecord = {
     error_code: "connect_timeout",
   },
 };
+
+describe("system event colors", () => {
+  it("uses theme foreground for information and adapts alert titles in dark mode", () => {
+    assert.equal(
+      systemEventTypeTextClass({ ...visibilityEvent, level: "INFO" }),
+      "text-foreground",
+    );
+    for (const level of ["WARN", "ERROR", "CRITICAL"] as const) {
+      const classes = systemEventTypeTextClass({ ...visibilityEvent, level });
+      assert.match(classes, /\btext-red-700\b/);
+      assert.match(classes, /\bdark:text-destructive\b/);
+    }
+  });
+
+  it("keeps the level badge hue across light and dark themes", () => {
+    for (const [level, hue, shade] of [
+      ["INFO", "emerald", 700],
+      ["WARN", "amber", 800],
+      ["ERROR", "rose", 700],
+      ["CRITICAL", "fuchsia", 700],
+    ] as const) {
+      const classes = systemEventLevelBadgeClass(level).split(" ");
+      assert.ok(classes.includes(`text-${hue}-${shade}`));
+      assert.ok(classes.includes(`dark:text-${hue}-300`));
+    }
+  });
+});
 
 describe("system event catalog", () => {
   it("keeps every notification grouping event selectable", () => {

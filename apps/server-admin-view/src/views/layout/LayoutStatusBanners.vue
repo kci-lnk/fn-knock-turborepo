@@ -123,7 +123,7 @@ const startUpdate = async () => {
       systemClockStore.status
     "
     :class="[
-      'mx-auto mt-3 mb-6 w-full max-w-7xl rounded-lg border px-4 py-3',
+      'mx-auto mt-3 mb-6 w-full max-w-7xl shrink-0 rounded-lg border px-4 py-3',
       systemClockStore.status.timeMismatch
         ? 'border-destructive/35 bg-destructive/10 text-destructive'
         : 'border-amber-500/35 bg-amber-500/10 text-amber-900 dark:text-amber-200',
@@ -171,7 +171,7 @@ const startUpdate = async () => {
   <div
     v-if="updateStore.shouldShowBanner && updateStore.status"
     :class="[
-      'mx-auto mt-3 mb-6 w-full max-w-7xl rounded-lg border px-4 py-3',
+      'mx-auto mt-3 mb-6 w-full max-w-7xl shrink-0 rounded-lg border px-4 py-3',
       updateStore.isForceUpdate
         ? 'border-destructive/35 bg-destructive/10 text-destructive'
         : 'border-amber-500/35 bg-amber-500/10 text-amber-900 dark:text-amber-200',

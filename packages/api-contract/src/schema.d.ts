@@ -13931,7 +13931,7 @@ export interface components {
             status: components["schemas"]["MetricsStatus"];
         };
         /** @enum {string} */
-        TerminalErrorCode: "feature_disabled" | "terminal_lan_required" | "resource_busy" | "invalid_request" | "target_not_found" | "session_not_found" | "host_key_required" | "host_key_mismatch" | "authentication_failed" | "pty_rejected" | "session_limit_reached" | "session_lost" | "attachment_expired" | "controller_conflict" | "target_revision_conflict" | "local_terminal_unsupported" | "local_terminal_disabled" | "local_terminal_risk_acknowledgement_required" | "local_terminal_revision_conflict" | "local_shell_unavailable" | "local_pty_start_failed" | "connect_timeout" | "conflict" | "upstream_unavailable" | "file_service_unavailable" | "file_not_found" | "file_permission_denied" | "file_too_large" | "file_unsupported_type" | "file_outcome_unknown" | "file_source_not_removed" | "file_entry_changed" | "file_partial_delete" | "internal_error";
+        TerminalErrorCode: "feature_disabled" | "resource_busy" | "invalid_request" | "target_not_found" | "session_not_found" | "host_key_required" | "host_key_mismatch" | "authentication_failed" | "pty_rejected" | "session_limit_reached" | "session_lost" | "attachment_expired" | "controller_conflict" | "target_revision_conflict" | "local_terminal_unsupported" | "local_terminal_disabled" | "local_terminal_risk_acknowledgement_required" | "local_terminal_revision_conflict" | "local_shell_unavailable" | "local_pty_start_failed" | "connect_timeout" | "conflict" | "upstream_unavailable" | "file_service_unavailable" | "file_not_found" | "file_permission_denied" | "file_too_large" | "file_unsupported_type" | "file_outcome_unknown" | "file_source_not_removed" | "file_entry_changed" | "file_partial_delete" | "internal_error";
         TerminalErrorEnvelope: {
             activeSessionCount?: number | null;
             confirmationToken?: string | null;
@@ -14462,15 +14462,11 @@ export interface components {
             filename: string;
         };
         WebTerminalSettings: {
-            canChangeLanOnly?: boolean | null;
             enabled: boolean;
-            lanOnly?: boolean | null;
-            lanSourceUnavailable?: boolean | null;
             revision: string;
         };
         WebTerminalSettingsInput: {
             enabled: boolean;
-            lanOnly?: boolean | null;
             revision: string;
         };
         WhitelistAddBodyData: {

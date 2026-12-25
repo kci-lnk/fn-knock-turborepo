@@ -339,18 +339,15 @@ router.beforeEach(async (to, from) => {
     return true;
   }
 
-  if (to.name === "WebTerminal" || to.name === "WebTerminalSettings") {
-    const access = useTerminalAccessStore(pinia);
+  if (to.path === "/terminal") {
     try {
-      await access.refresh();
+      const status = await useTerminalAccessStore(pinia).refresh();
+      if (!status.enabled)
+        return { path: "/system", query: { tab: "features" } };
     } catch {
       // The page stays locked and offers retry when the status cannot be loaded.
+      useTerminalAccessStore(pinia).invalidate();
     }
-    if (
-      access.restricted ||
-      (to.name === "WebTerminal" && access.isCurrent && !access.status?.enabled)
-    )
-      return { path: "/system", query: { tab: "features" } };
   }
 
   if (

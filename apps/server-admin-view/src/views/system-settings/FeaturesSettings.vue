@@ -44,7 +44,6 @@ const {
   showConsoleAppListEntry,
   showEntryStatusModule,
   showLoadingSkeleton,
-  showWebTerminalEntry,
   showSmartConnectEntry,
   showSSHSecurityEntry,
   smartConnectDisabledReason,
@@ -159,7 +158,6 @@ const {
       />
 
       <FeaturePageSettingRow
-        v-if="showWebTerminalEntry"
         :title="t('admin.nav.webTerminal')"
         :description="t('admin.webTerminalSettings.description')"
         :available="true"

@@ -53,21 +53,6 @@ apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
     const terminalCode = error?.response?.data?.errorCode;
-    if (terminalCode === "terminal_lan_required") {
-      // A failed settings poll already invalidates its own store. Do not start another poll.
-      if (
-        typeof window !== "undefined" &&
-        !(
-          error.config?.method === "get" &&
-          error.config?.url === "/terminal/settings"
-        )
-      ) {
-        window.dispatchEvent(
-          new CustomEvent("fn-knock:terminal-access-changed"),
-        );
-      }
-      return Promise.reject(error);
-    }
     if (terminalCode === "feature_disabled") {
       if (typeof window !== "undefined") {
         window.dispatchEvent(

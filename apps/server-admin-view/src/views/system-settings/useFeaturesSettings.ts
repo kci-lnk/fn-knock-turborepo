@@ -11,7 +11,6 @@ import {
   applyDateTimeDisplayMode,
   normalizeDateTimeDisplayMode,
 } from "@admin-shared/composables/useDateTimeDisplayState";
-import { useTerminalAccessStore } from "@/store/terminal-access";
 import { ConfigAPI } from "@/lib/api/config";
 import { SSHSecurityAPI } from "@/lib/api/security";
 import { SystemAPI } from "@/lib/api/system";
@@ -437,10 +436,6 @@ export function useFeaturesSettings() {
     if (!result) sshSecurityEnabled.value = previousValue;
   };
 
-  const terminalAccess = useTerminalAccessStore();
-  const showWebTerminalEntry = computed(
-    () => terminalAccess.isCurrent && !terminalAccess.restricted,
-  );
   const openWebTerminal = () => {
     void router.push("/system/web-terminal");
   };
@@ -509,7 +504,6 @@ export function useFeaturesSettings() {
     showConsoleAppListEntry,
     showEntryStatusModule,
     showLoadingSkeleton,
-    showWebTerminalEntry,
     showSmartConnectEntry,
     showSSHSecurityEntry,
     smartConnectDisabledReason,

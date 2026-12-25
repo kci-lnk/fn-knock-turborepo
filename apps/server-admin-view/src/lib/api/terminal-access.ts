@@ -14,18 +14,9 @@ export const TerminalAccessAPI = {
   },
 };
 
-export function isTerminalLanDenied(error: unknown) {
-  return (
-    (error as { response?: { data?: { errorCode?: string } } })?.response?.data
-      ?.errorCode === "terminal_lan_required"
-  );
-}
-
 export function terminalAccessErrorKey(error: unknown): string {
   const code = (error as { response?: { data?: { errorCode?: string } } })
     ?.response?.data?.errorCode;
-  if (isTerminalLanDenied(error))
-    return "admin.webTerminalSettings.lanRequired";
   if (code === "feature_disabled") return "admin.webTerminalSettings.disabled";
   if (code === "conflict") return "admin.webTerminalSettings.conflict";
   return "admin.webTerminalSettings.requestFailed";

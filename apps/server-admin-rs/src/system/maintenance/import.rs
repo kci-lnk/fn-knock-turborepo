@@ -200,11 +200,6 @@ async fn import_backup_payload(
     let _automatic_backup_guard = state.maintenance.automatic_backup_lock.lock().await;
     importable_entries.extend(preserved_automatic_backup_entries(state).await?);
 
-    let _terminal_guard = terminal::access::maintenance_guard(state).await;
-    terminal::access::preserve_on_import(state, &mut importable_entries)
-        .await
-        .map_err(|error| BackupImportError::internal(error.to_string()))?;
-
     // Backup replacement clears the complete fn_knock: prefix. Serialize it
     // with Host Mapping config/runtime updates using a lease whose own key is
     // deliberately outside that prefix, and retain it until runtime sync has

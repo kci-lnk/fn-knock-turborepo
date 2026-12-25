@@ -50,8 +50,6 @@ export const useLayoutNavigation = () => {
   };
   onMounted(() => {
     refreshTerminalAccess();
-    window.addEventListener("online", invalidateTerminalAccess);
-    window.addEventListener("focus", refreshTerminalAccess);
     accessTimer = setInterval(refreshTerminalAccess, 10000);
     window.addEventListener(
       "fn-knock:terminal-access-changed",
@@ -60,8 +58,6 @@ export const useLayoutNavigation = () => {
   });
   onUnmounted(() => {
     clearInterval(accessTimer);
-    window.removeEventListener("online", invalidateTerminalAccess);
-    window.removeEventListener("focus", refreshTerminalAccess);
     window.removeEventListener(
       "fn-knock:terminal-access-changed",
       invalidateTerminalAccess,
@@ -186,7 +182,7 @@ export const useLayoutNavigation = () => {
       path: "/request-analysis",
       icon: ChartNoAxesCombined,
     });
-    if (terminalAccess.isCurrent && terminalAccess.status?.enabled === true)
+    if (terminalAccess.status?.enabled === true)
       items.push({
         id: "web_terminal",
         name: t("admin.nav.webTerminal"),

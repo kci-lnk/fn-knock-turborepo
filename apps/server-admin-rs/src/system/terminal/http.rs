@@ -399,9 +399,9 @@ pub struct TerminalErrorEnvelope {
 
 pub(super) fn terminal_error(error: TerminalError) -> Response {
     let status = match error.code {
-        TerminalErrorCode::TerminalLanRequired
-        | TerminalErrorCode::FeatureDisabled
-        | TerminalErrorCode::FilePermissionDenied => StatusCode::FORBIDDEN,
+        TerminalErrorCode::FeatureDisabled | TerminalErrorCode::FilePermissionDenied => {
+            StatusCode::FORBIDDEN
+        }
         TerminalErrorCode::FileTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         TerminalErrorCode::InvalidRequest
         | TerminalErrorCode::FileUnsupportedType
@@ -520,21 +520,17 @@ mod tests {
     }
 }
 
-#[utoipa::path(get, path = "/api/admin/terminal/settings", tag = "terminal", responses((status = 200, body = WebTerminalSettings), (status = 403, body = TerminalErrorEnvelope)))]
-async fn get_feature_settings(
-    State(state): State<AppState>,
-    origin: access::SettingsOrigin,
-) -> Response {
-    result(access::read_settings(&state, origin).await)
+#[utoipa::path(get, path = "/api/admin/terminal/settings", tag = "terminal", responses((status = 200, body = WebTerminalSettings)))]
+async fn get_feature_settings(State(state): State<AppState>) -> Response {
+    result(access::settings(&state).await)
 }
 
-#[utoipa::path(patch, path = "/api/admin/terminal/settings", tag = "terminal", request_body = WebTerminalSettingsInput, responses((status = 200, body = WebTerminalSettings), (status = 403, body = TerminalErrorEnvelope), (status = 409, body = TerminalErrorEnvelope)))]
+#[utoipa::path(patch, path = "/api/admin/terminal/settings", tag = "terminal", request_body = WebTerminalSettingsInput, responses((status = 200, body = WebTerminalSettings), (status = 409, body = TerminalErrorEnvelope)))]
 async fn update_feature_settings(
     State(state): State<AppState>,
-    origin: access::SettingsOrigin,
     TerminalJson(input): TerminalJson<WebTerminalSettingsInput>,
 ) -> Response {
-    result(access::update(&state, input, origin).await)
+    result(access::update(&state, input).await)
 }
 
 #[utoipa::path(post, path = "/api/admin/terminal/pages", tag = "terminal", responses((status = 200, body = TerminalPage)))]

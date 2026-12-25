@@ -4,14 +4,11 @@
 //! the runtime. Shells, attachments and their output buffers intentionally
 //! exist only for the lifetime of this process.
 
-pub(crate) mod access;
+mod access;
 mod backup;
-#[cfg(unix)]
-mod cgi;
 pub(crate) mod domain;
 mod files;
 mod http;
-mod lan;
 mod legacy_cleanup;
 mod local;
 mod metrics;
@@ -40,12 +37,10 @@ pub fn terminal_routes() -> Router<AppState> {
     routes
 }
 
-/// Starts the fnOS CGI listener and the worker that expires abandoned browser
+/// Starts the only terminal background worker. It expires abandoned browser
 /// attachments and page leases, terminating non-persistent shells when their
 /// last page leaves. Persistent shells survive without browser attachments.
 pub fn start_terminal_tasks(state: AppState) {
-    #[cfg(unix)]
-    cgi::start(&state);
     let task_state = state.clone();
     state.spawn_background("terminal-runtime-maintenance", async move {
         if let Err(error) = legacy_cleanup::cleanup(&task_state).await {

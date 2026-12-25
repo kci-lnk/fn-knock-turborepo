@@ -142,27 +142,9 @@ set -- -s
 
 # REMOTE_ADDR comes from the CGI server, unlike browser-supplied forwarding
 # headers. Preserve it across the loopback hop for portal LAN navigation.
-CGI_PEER=""
 case "${REMOTE_ADDR:-}" in
     ''|*[!0-9a-fA-F:.]*) ;;
-    *) CGI_PEER="$REMOTE_ADDR"; set -- "$@" -H "x-real-ip: $REMOTE_ADDR" ;;
-esac
-
-# Only the app-owned socket attests the CGI hop. Ordinary loopback
-# requests and missing/non-IP REMOTE_ADDR (e.g. "@") carry no LAN privilege.
-case "$REL_PATH" in
-    /api/admin/terminal/*)
-        set -- -q "$@" --noproxy '*'
-        # Keep the original loopback path when fnOS has no address to attest.
-        if [ -n "$CGI_PEER" ] && [ -n "$RUNTIME_PORT_FILE" ]; then
-            CGI_DIR="${RUNTIME_PORT_FILE%/*}/terminal-cgi"
-            CGI_SOCKET="$CGI_DIR/peer.sock"
-            if [ ! -L "$CGI_DIR" ] && [ -O "$CGI_DIR" ] &&
-               [ ! -L "$CGI_SOCKET" ] && [ -S "$CGI_SOCKET" ] && [ -O "$CGI_SOCKET" ]; then
-                set -- "$@" --unix-socket "$CGI_SOCKET"
-            fi
-        fi
-        ;;
+    *) set -- "$@" -H "x-real-ip: $REMOTE_ADDR" ;;
 esac
 
 [ -n "$HTTP_X_TIMESTAMP" ]      && set -- "$@" -H "x-timestamp: $HTTP_X_TIMESTAMP"

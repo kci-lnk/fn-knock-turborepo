@@ -34,7 +34,7 @@ async function refresh() {
   }
 }
 watch(
-  () => (access.restricted ? false : access.status?.enabled),
+  () => access.status?.enabled,
   (enabled) => {
     if (enabled === false) void back();
   },

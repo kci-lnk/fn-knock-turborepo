@@ -490,10 +490,9 @@ where
         );
     }
 
-    let _terminal_guard = terminal::access::maintenance_guard(&state).await;
     // Serialize target writes and worker snapshots with credential removal.
     let _ssl = state.gateway.ssl_update_lock.lock().await;
-    match terminal::access::clear_preserving_policy(&state).await {
+    match state.storage.store.clear_all_keys().await {
         Ok(cleared_keys) => {
             state.terminal.shutdown_all().await;
             let default_memory_settings = gateway_settings::GatewayMemorySettings {

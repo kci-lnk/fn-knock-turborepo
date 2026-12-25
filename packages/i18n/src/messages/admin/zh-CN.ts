@@ -3,14 +3,6 @@ export const zhCNAdmin = {
     description: "管理 Web 终端的启用状态。",
     enabled: "开启 Web 终端",
     enabledHint: "关闭并保存后，将立即结束所有 SSH 和本机终端会话。",
-    lanOnly: "仅限内网访问",
-    lanHint:
-      "开启后，只有 NAS 直连局域网内的设备可以使用 Web 终端。同网段的反向代理仍可能被识别为内网设备。",
-    lanRequired: "请在局域网环境下修改此设置。",
-    lanUnavailable: "飞牛未提供可验证的客户端地址，无法修改此设置。",
-    lanRelax: "保存后，拥有访问权限的用户也可以从外网使用 Web 终端。",
-    lanDisconnect:
-      "保存后，所有终端连接将断开，文件传输将取消。持久会话继续运行，可在内网重新连接。",
     cancel: "取消",
     save: "保存",
     saving: "保存中…",

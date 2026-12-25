@@ -485,8 +485,12 @@ async fn record_session_active_ip_locked(
             .await;
             return Ok(None);
         }
-        if let Err(error) =
-            whitelist::publish_deferred_session_auto_whitelist(args.state, deferred).await
+        if let Err(error) = whitelist::publish_deferred_session_auto_whitelist(
+            args.state,
+            args.session_id,
+            deferred,
+        )
+        .await
         {
             rollback_active_ip_auto_whitelist(
                 args.state,

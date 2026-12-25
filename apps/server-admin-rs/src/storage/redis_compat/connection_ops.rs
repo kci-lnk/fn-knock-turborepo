@@ -195,6 +195,7 @@ impl ConnectionManager {
         .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn hset<K: IntoKey, F: Display, V: Display>(
         &mut self,
         key: K,

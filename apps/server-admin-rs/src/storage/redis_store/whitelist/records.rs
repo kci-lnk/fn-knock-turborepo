@@ -1,51 +1,72 @@
 use super::*;
+use crate::storage::StorageResult;
+use tokio_rusqlite::rusqlite::Transaction;
+
+fn rebuild_documents_tx(tx: &Transaction<'_>) -> StorageResult<()> {
+    let records = redis::hash_entries_in_transaction(tx, WHITELIST_RECORDS)?;
+    let regions = redis::hash_entries_in_transaction(tx, WHITELIST_REGION_GROUP_RECORDS)?;
+    let mut documents = Vec::with_capacity(records.len() + regions.len());
+    for (field, raw) in records {
+        let Some(record) = deserialize_whitelist_record(&raw) else {
+            continue;
+        };
+        if record.id == field {
+            documents.push(typed_whitelist_record(&record)?);
+        }
+    }
+    for (field, raw) in regions {
+        let Some(region) = deserialize_whitelist_region_group(&raw) else {
+            continue;
+        };
+        if region.id == field {
+            documents.push(typed_whitelist_region(&region)?);
+        }
+    }
+    TypedWhitelistRepository::replace_all_tx(tx, &documents)?;
+    Ok(())
+}
 
 impl Store {
-    pub(crate) async fn rebuild_typed_whitelist_from_legacy(
-        &self,
-    ) -> crate::storage::StorageResult<()> {
-        self.conn()
-            .call(|conn| {
-                let tx = conn.transaction_with_behavior(
-                    tokio_rusqlite::rusqlite::TransactionBehavior::Immediate,
-                )?;
-                let records = redis::hash_entries_in_transaction(&tx, WHITELIST_RECORDS)?;
-                let regions =
-                    redis::hash_entries_in_transaction(&tx, WHITELIST_REGION_GROUP_RECORDS)?;
-                let mut documents = Vec::with_capacity(records.len() + regions.len());
-                for (field, raw) in records {
-                    let Some(record) = deserialize_whitelist_record(&raw) else {
-                        continue;
-                    };
-                    if record.id == field {
-                        documents.push(typed_whitelist_record(&record)?);
-                    }
-                }
-                for (field, raw) in regions {
-                    let Some(region) = deserialize_whitelist_region_group(&raw) else {
-                        continue;
-                    };
-                    if region.id == field {
-                        documents.push(typed_whitelist_region(&region)?);
-                    }
-                }
-                TypedWhitelistRepository::replace_all_tx(&tx, &documents)?;
-                tx.commit()?;
-                Ok(())
-            })
+    pub(crate) async fn rebuild_typed_whitelist_from_legacy(&self) -> StorageResult<()> {
+        self.typed
+            .typed_whitelist
+            .transaction(rebuild_documents_tx)
             .await
     }
 
-    pub(super) fn observe_typed_whitelist_shadow_healthy(&self) {
-        if self.typed_whitelist_shadow.mark_healthy() {
-            tracing::info!("typed whitelist document comparison recovered");
-        }
-    }
-
-    pub(super) fn observe_typed_whitelist_shadow_failure(&self, reason: &str) {
-        if self.typed_whitelist_shadow.mark_mismatch() {
-            tracing::warn!(%reason, "typed whitelist document comparison failed");
-        }
+    // The compatibility data is authoritative. A failed legacy read must
+    // abort the transaction, never authorize from the typed copy alone.
+    pub(super) async fn whitelist_snapshot<T: PartialEq + Send + 'static>(
+        &self,
+        label: &'static str,
+        read: impl FnOnce(&Transaction<'_>) -> StorageResult<(StorageResult<T>, T)> + Send + 'static,
+    ) -> StorageResult<T> {
+        let shadow = self.typed_whitelist_shadow.clone();
+        self.typed
+            .typed_whitelist
+            .transaction(move |tx| {
+                let (typed, legacy) = read(tx).inspect_err(|error| {
+                    if shadow.mark_mismatch() {
+                        tracing::warn!(label, %error, "legacy whitelist comparison failed");
+                    }
+                })?;
+                let reason = match typed {
+                    Ok(value) if value == legacy => {
+                        if shadow.mark_healthy() {
+                            tracing::info!("typed whitelist document comparison recovered");
+                        }
+                        return Ok(value);
+                    }
+                    Ok(_) => format!("typed whitelist {label} differs from legacy keyspace"),
+                    Err(error) => format!("typed whitelist {label} read failed: {error}"),
+                };
+                if shadow.mark_mismatch() {
+                    tracing::warn!(%reason, "typed whitelist document comparison failed");
+                }
+                rebuild_documents_tx(tx)?;
+                Ok(legacy)
+            })
+            .await
     }
 
     #[cfg(test)]
@@ -53,129 +74,55 @@ impl Store {
         self.typed_whitelist_shadow.mismatch_count()
     }
 
-    pub async fn get_whitelist_record(
-        &self,
-        id: &str,
-    ) -> crate::storage::StorageResult<Option<WhitelistRecord>> {
-        let typed = self
-            .typed
-            .typed_whitelist
-            .load_one("record", id)
-            .await
-            .and_then(|document| document.map(whitelist_record_from_typed).transpose());
-        let legacy = self.get_whitelist_record_legacy(id).await;
-        match (typed, legacy) {
-            (Ok(typed), Ok(legacy)) if typed == legacy => {
-                self.observe_typed_whitelist_shadow_healthy();
-                Ok(typed)
-            }
-            (Ok(_), Ok(legacy)) => {
-                self.observe_typed_whitelist_shadow_failure(
-                    "typed whitelist record differs from legacy keyspace",
-                );
-                self.rebuild_typed_whitelist_from_legacy().await?;
-                Ok(legacy)
-            }
-            (Err(error), Ok(legacy)) => {
-                self.observe_typed_whitelist_shadow_failure(&format!(
-                    "typed whitelist record read failed; using legacy fallback: {error}"
-                ));
-                self.rebuild_typed_whitelist_from_legacy().await?;
-                Ok(legacy)
-            }
-            (Ok(_), Err(error)) => {
-                self.observe_typed_whitelist_shadow_failure(&format!(
-                    "legacy whitelist record comparison failed; refusing typed-only authorization data: {error}"
-                ));
-                Err(error)
-            }
-            (Err(typed_error), Err(legacy_error)) => Err(crate::storage::storage_error(format!(
-                "typed and legacy whitelist record reads both failed: typed={typed_error}; legacy={legacy_error}"
-            ))),
-        }
+    pub async fn get_whitelist_record(&self, id: &str) -> StorageResult<Option<WhitelistRecord>> {
+        let id = id.to_owned();
+        self.whitelist_snapshot("record", move |tx| {
+            let typed = TypedWhitelistRepository::load_one_tx(tx, "record", &id)
+                .and_then(|doc| doc.map(whitelist_record_from_typed).transpose());
+            let legacy = redis::hash_value_in_transaction(tx, WHITELIST_RECORDS, &id)?
+                .as_deref()
+                .and_then(deserialize_whitelist_record)
+                .filter(|row| row.id == id);
+            Ok((typed, legacy))
+        })
+        .await
     }
 
-    pub(super) async fn get_whitelist_record_legacy(
-        &self,
-        id: &str,
-    ) -> crate::storage::StorageResult<Option<WhitelistRecord>> {
-        let mut conn = self.conn();
-        let raw: Option<String> = conn.hget(WHITELIST_RECORDS, id).await?;
-        Ok(raw.and_then(|value| deserialize_whitelist_record(&value)))
-    }
-
-    pub async fn list_whitelist_records(
-        &self,
-    ) -> crate::storage::StorageResult<Vec<WhitelistRecord>> {
-        let typed = self
-            .typed
-            .typed_whitelist
-            .load_kind("record")
-            .await
-            .and_then(|documents| {
-                let mut records = documents
+    pub async fn list_whitelist_records(&self) -> StorageResult<Vec<WhitelistRecord>> {
+        self.whitelist_snapshot("record list", |tx| {
+            let typed = TypedWhitelistRepository::load_kind_tx(tx, "record").and_then(|docs| {
+                let mut rows = docs
                     .into_iter()
                     .map(whitelist_record_from_typed)
-                    .collect::<crate::storage::StorageResult<Vec<_>>>()?;
-                records.retain(WhitelistRecord::is_active);
-                records.sort_by_key(|record| std::cmp::Reverse(record.created_at));
-                Ok(records)
+                    .collect::<StorageResult<Vec<_>>>()?;
+                rows.retain(WhitelistRecord::is_active);
+                Ok(rows)
             });
-        let legacy = self.list_whitelist_records_legacy().await;
-        match (typed, legacy) {
-            (Ok(typed), Ok(legacy)) if typed == legacy => {
-                self.observe_typed_whitelist_shadow_healthy();
-                Ok(typed)
-            }
-            (Ok(_), Ok(legacy)) => {
-                self.observe_typed_whitelist_shadow_failure(
-                    "typed whitelist record list differs from legacy keyspace",
-                );
-                self.rebuild_typed_whitelist_from_legacy().await?;
-                Ok(legacy)
-            }
-            (Err(error), Ok(legacy)) => {
-                self.observe_typed_whitelist_shadow_failure(&format!(
-                    "typed whitelist record list failed; using legacy fallback: {error}"
-                ));
-                self.rebuild_typed_whitelist_from_legacy().await?;
-                Ok(legacy)
-            }
-            (Ok(_), Err(error)) => {
-                self.observe_typed_whitelist_shadow_failure(&format!(
-                    "legacy whitelist list comparison failed; refusing typed-only authorization data: {error}"
-                ));
-                Err(error)
-            }
-            (Err(typed_error), Err(legacy_error)) => Err(crate::storage::storage_error(format!(
-                "typed and legacy whitelist list reads both failed: typed={typed_error}; legacy={legacy_error}"
-            ))),
-        }
+            Ok((typed, Self::list_whitelist_records_legacy_tx(tx)?))
+        })
+        .await
     }
 
-    pub(super) async fn list_whitelist_records_legacy(
-        &self,
-    ) -> crate::storage::StorageResult<Vec<WhitelistRecord>> {
-        let mut conn = self.conn();
-        let ids: Vec<String> = conn.zrevrange(WHITELIST_RECORD_ORDER, 0, -1).await?;
-        if ids.is_empty() {
-            return self.rebuild_whitelist_indexes().await;
+    fn list_whitelist_records_legacy_tx(
+        tx: &Transaction<'_>,
+    ) -> StorageResult<Vec<WhitelistRecord>> {
+        let entries = redis::ordered_hash_entries_in_transaction(
+            tx,
+            WHITELIST_RECORD_ORDER,
+            WHITELIST_RECORDS,
+        )?;
+        if entries.is_empty() {
+            return Self::rebuild_whitelist_indexes_tx(tx);
         }
-
-        let raws: Vec<Option<String>> = redis::cmd("HMGET")
-            .arg(WHITELIST_RECORDS)
-            .arg(ids.clone())
-            .query_async(&mut conn)
-            .await?;
         let mut records = Vec::new();
         let mut stale_ids = Vec::new();
         let mut stale_ip_targets = BTreeSet::new();
-        for (id, raw) in ids.into_iter().zip(raws) {
+        for (id, raw) in entries {
             let Some(raw) = raw else {
                 stale_ids.push(id);
                 continue;
             };
-            let Some(record) = deserialize_whitelist_record(&raw) else {
+            let Some(record) = deserialize_whitelist_record(&raw).filter(|row| row.id == id) else {
                 stale_ids.push(id);
                 continue;
             };
@@ -204,7 +151,7 @@ impl Store {
                 pipe.srem(whitelist_ip_records_key(&ip), stale_ids.clone())
                     .ignore();
             }
-            let _: () = pipe.query_async(&mut conn).await?;
+            pipe.query_in_transaction::<()>(tx)?;
         }
         records.sort_by_key(|record| std::cmp::Reverse(record.created_at));
         Ok(records)
@@ -214,6 +161,15 @@ impl Store {
         &self,
         record: &WhitelistRecord,
     ) -> crate::storage::StorageResult<()> {
+        let pipe = Self::whitelist_insert_pipeline(record)?;
+        self.execute_typed_whitelist_pipeline(
+            TypedWhitelistMutation::Upsert(typed_whitelist_record(record)?),
+            pipe,
+        )
+        .await
+    }
+
+    fn whitelist_insert_pipeline(record: &WhitelistRecord) -> StorageResult<redis::Pipeline> {
         let mut pipe = redis::pipe();
         pipe.hset(
             WHITELIST_RECORDS,
@@ -227,11 +183,63 @@ impl Store {
             pipe.zadd(WHITELIST_EXPIRY, &record.id, expire_at).ignore();
         }
         queue_whitelist_indexes(&mut pipe, record);
-        self.execute_typed_whitelist_pipeline(
-            TypedWhitelistMutation::Upsert(typed_whitelist_record(record)?),
-            pipe,
-        )
-        .await
+        Ok(pipe)
+    }
+
+    // The session and both ownership links must still be live at the same
+    // write boundary as the pending -> active transition.
+    pub(crate) async fn promote_pending_whitelist_record(
+        &self,
+        session_id: &str,
+        owner_record_key: &str,
+        mut expected: WhitelistRecord,
+    ) -> StorageResult<Option<WhitelistRecord>> {
+        let session_key = crate::auth_session_keys::session_key(session_id);
+        let pending_key = auth_mobility_session_pending_whitelist_key(session_id);
+        let owner_record_key = owner_record_key.to_owned();
+        self.typed
+            .typed_whitelist
+            .transaction(move |tx| {
+                if expected.status != "pending"
+                    || expected.source != "auto"
+                    || expected.target_type != "ip"
+                    || expected
+                        .expire_at
+                        .is_none_or(|end| end <= chrono_like_now_seconds())
+                {
+                    return Ok(None);
+                }
+                let Some(session) = redis::string_get_tx(tx, &session_key)?
+                    .and_then(|raw| serde_json::from_str::<LoginSession>(&raw).ok())
+                else {
+                    return Ok(None);
+                };
+                if crate::auth::login_session_has_expired(&session)
+                    || redis::hash_value_in_transaction(tx, &pending_key, &expected.id)?.as_deref()
+                        != Some(owner_record_key.as_str())
+                    || redis::string_get_tx(tx, &owner_record_key)?.as_deref()
+                        != Some(expected.id.as_str())
+                {
+                    return Ok(None);
+                }
+                let Some(mut current) =
+                    redis::hash_value_in_transaction(tx, WHITELIST_RECORDS, &expected.id)?
+                        .as_deref()
+                        .and_then(deserialize_whitelist_record)
+                else {
+                    return Ok(None);
+                };
+                // Location is the only field a background lookup may have changed.
+                expected.ip_location.clone_from(&current.ip_location);
+                if current != expected {
+                    return Ok(None);
+                }
+                current.status = "active".into();
+                TypedWhitelistRepository::upsert_tx(tx, &typed_whitelist_record(&current)?)?;
+                Self::whitelist_insert_pipeline(&current)?.query_in_transaction::<()>(tx)?;
+                Ok(Some(current))
+            })
+            .await
     }
 
     pub async fn replace_whitelist_record(
@@ -263,6 +271,9 @@ impl Store {
         next: &WhitelistRecord,
         session_id: Option<&str>,
     ) -> crate::storage::StorageResult<bool> {
+        if previous.status == "pending" && next.is_active() {
+            return Ok(false);
+        }
         if previous.id != next.id {
             return Err(crate::storage::storage_error(
                 "whitelist record id cannot change during replacement",
@@ -357,6 +368,45 @@ impl Store {
         )))
     }
 
+    pub(crate) async fn update_whitelist_ip_location(
+        &self,
+        id: &str,
+        ip: &str,
+        location: &str,
+    ) -> StorageResult<bool> {
+        let (id, ip, location) = (id.to_owned(), ip.to_owned(), location.to_owned());
+        self.typed
+            .typed_whitelist
+            .transaction(move |tx| {
+                let Some(raw) = redis::hash_value_in_transaction(tx, WHITELIST_RECORDS, &id)?
+                else {
+                    return Ok(false);
+                };
+                let Some(mut record) = deserialize_whitelist_record(&raw) else {
+                    return Ok(false);
+                };
+                if record.id != id
+                    || record.target_type() != "ip"
+                    || crate::http_utils::normalize_ip(&record.ip) != ip
+                {
+                    return Ok(false);
+                }
+                if record.ip_location.as_deref() == Some(&location) {
+                    return Ok(true);
+                }
+                // Only patch metadata in the compatibility document. Preserve unknown
+                // fields and the exact authorization data used by the SQL triggers.
+                let legacy = super::super::discovery::patch_ip_location_tx(tx, &raw, &location)?;
+                record.ip_location = Some(location);
+                TypedWhitelistRepository::upsert_tx(tx, &typed_whitelist_record(&record)?)?;
+                let mut pipe = redis::pipe();
+                pipe.hset(WHITELIST_RECORDS, &id, legacy).ignore();
+                pipe.query_in_transaction::<()>(tx)?;
+                Ok(true)
+            })
+            .await
+    }
+
     pub async fn update_whitelist_comment(
         &self,
         id: &str,
@@ -417,51 +467,17 @@ impl Store {
     pub async fn get_whitelist_region_group(
         &self,
         id: &str,
-    ) -> crate::storage::StorageResult<Option<WhitelistRegionGroupRecord>> {
-        let typed = self
-            .typed
-            .typed_whitelist
-            .load_one("region", id)
-            .await
-            .and_then(|document| document.map(whitelist_region_from_typed).transpose());
-        let legacy = self.get_whitelist_region_group_legacy(id).await;
-        match (typed, legacy) {
-            (Ok(typed), Ok(legacy)) if typed == legacy => {
-                self.observe_typed_whitelist_shadow_healthy();
-                Ok(typed)
-            }
-            (Ok(_), Ok(legacy)) => {
-                self.observe_typed_whitelist_shadow_failure(
-                    "typed whitelist region differs from legacy keyspace",
-                );
-                self.rebuild_typed_whitelist_from_legacy().await?;
-                Ok(legacy)
-            }
-            (Err(error), Ok(legacy)) => {
-                self.observe_typed_whitelist_shadow_failure(&format!(
-                    "typed whitelist region read failed; using legacy fallback: {error}"
-                ));
-                self.rebuild_typed_whitelist_from_legacy().await?;
-                Ok(legacy)
-            }
-            (Ok(_), Err(error)) => {
-                self.observe_typed_whitelist_shadow_failure(&format!(
-                    "legacy whitelist region comparison failed; refusing typed-only authorization data: {error}"
-                ));
-                Err(error)
-            }
-            (Err(typed_error), Err(legacy_error)) => Err(crate::storage::storage_error(format!(
-                "typed and legacy whitelist region reads both failed: typed={typed_error}; legacy={legacy_error}"
-            ))),
-        }
-    }
-
-    pub(super) async fn get_whitelist_region_group_legacy(
-        &self,
-        id: &str,
-    ) -> crate::storage::StorageResult<Option<WhitelistRegionGroupRecord>> {
-        let mut conn = self.conn();
-        let raw: Option<String> = conn.hget(WHITELIST_REGION_GROUP_RECORDS, id).await?;
-        Ok(raw.and_then(|value| deserialize_whitelist_region_group(&value)))
+    ) -> StorageResult<Option<WhitelistRegionGroupRecord>> {
+        let id = id.to_owned();
+        self.whitelist_snapshot("region", move |tx| {
+            let typed = TypedWhitelistRepository::load_one_tx(tx, "region", &id)
+                .and_then(|doc| doc.map(whitelist_region_from_typed).transpose());
+            let legacy = redis::hash_value_in_transaction(tx, WHITELIST_REGION_GROUP_RECORDS, &id)?
+                .as_deref()
+                .and_then(deserialize_whitelist_region_group)
+                .filter(|row| row.id == id);
+            Ok((typed, legacy))
+        })
+        .await
     }
 }

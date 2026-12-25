@@ -43,6 +43,7 @@ use normalization::{
 
 pub(crate) struct DeferredSessionAutoWhitelist {
     pub(crate) record: WhitelistRecord,
+    owner_record_key: String,
     previous_targets: Vec<WhitelistConcreteTarget>,
 }
 
@@ -240,7 +241,7 @@ pub async fn ensure_session_auto_whitelist(
         "active",
     )
     .await?;
-    publish_deferred_session_auto_whitelist(state, deferred).await
+    finish_session_auto_whitelist(state, deferred).await
 }
 
 pub(crate) async fn ensure_pending_session_auto_whitelist(
@@ -409,6 +410,7 @@ async fn ensure_session_auto_whitelist_locked(
             )
             .await?;
         return Ok(DeferredSessionAutoWhitelist {
+            owner_record_key,
             record: next,
             previous_targets,
         });
@@ -456,6 +458,7 @@ async fn ensure_session_auto_whitelist_locked(
         return Err(error.into());
     }
     Ok(DeferredSessionAutoWhitelist {
+        owner_record_key,
         record,
         previous_targets: Vec::new(),
     })
@@ -463,17 +466,30 @@ async fn ensure_session_auto_whitelist_locked(
 
 pub(crate) async fn publish_deferred_session_auto_whitelist(
     state: &AppState,
+    session_id: &str,
     mut deferred: DeferredSessionAutoWhitelist,
 ) -> anyhow::Result<WhitelistRecord> {
     if !deferred.record.is_active() {
-        let previous = deferred.record.clone();
-        deferred.record.status = "active".to_string();
-        state
+        deferred.record = state
             .storage
             .store
-            .replace_whitelist_record(&previous, &deferred.record)
-            .await?;
+            .promote_pending_whitelist_record(
+                session_id,
+                &deferred.owner_record_key,
+                deferred.record,
+            )
+            .await?
+            .ok_or_else(|| {
+                anyhow::anyhow!("pending whitelist grant changed or is no longer valid")
+            })?;
     }
+    finish_session_auto_whitelist(state, deferred).await
+}
+
+async fn finish_session_auto_whitelist(
+    state: &AppState,
+    deferred: DeferredSessionAutoWhitelist,
+) -> anyhow::Result<WhitelistRecord> {
     cleanup_removed_targets(state, &deferred.previous_targets).await;
     sync_reverse_proxy_trusted_ips_for_new_grant(state).await?;
     Ok(deferred.record)

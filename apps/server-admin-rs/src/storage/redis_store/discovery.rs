@@ -739,6 +739,7 @@ impl Store {
         Ok(())
     }
 
+    #[cfg(test)]
     pub async fn hget_json_value(
         &self,
         key: &str,
@@ -749,18 +750,54 @@ impl Store {
         Ok(raw.and_then(|value| serde_json::from_str(&value).ok()))
     }
 
-    pub async fn hset_json_value(
+    /// Enrichment must not undo a concurrent IP move, restore a deleted
+    /// session, or round the remaining lifetime to whole seconds.
+    pub(crate) async fn update_reference_ip_location(
         &self,
         key: &str,
-        field: &str,
-        value: &Value,
-    ) -> crate::storage::StorageResult<()> {
-        let mut conn = self.conn();
-        conn.hset(
-            key,
-            field,
-            serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string()),
-        )
-        .await
+        ip: &str,
+        location: &str,
+    ) -> crate::storage::StorageResult<bool> {
+        let (key, ip, location) = (key.to_owned(), ip.to_owned(), location.to_owned());
+        self.conn()
+            .call(move |conn| {
+                let tx = conn.transaction_with_behavior(
+                    tokio_rusqlite::rusqlite::TransactionBehavior::Immediate,
+                )?;
+                let Some(raw) = redis::string_get_tx(&tx, &key)? else {
+                    tx.commit()?;
+                    return Ok(false);
+                };
+                let Ok(record) = serde_json::from_str::<Value>(&raw) else {
+                    return Ok(false);
+                };
+                let Some(current) = record.get("ip").and_then(Value::as_str) else {
+                    return Ok(false);
+                };
+                if crate::http_utils::normalize_ip(current) != ip {
+                    return Ok(false);
+                }
+                if record.get("ipLocation").and_then(Value::as_str) != Some(location.as_str()) {
+                    // The revocation trigger compares JSON fragments. Re-serializing
+                    // the entire value can reorder keys inside accessScopes.
+                    let updated = patch_ip_location_tx(&tx, &raw, &location)?;
+                    redis::update_existing_string_tx(&tx, &key, &updated)?;
+                }
+                tx.commit()?;
+                Ok(true)
+            })
+            .await
     }
+}
+
+pub(super) fn patch_ip_location_tx(
+    tx: &tokio_rusqlite::rusqlite::Transaction<'_>,
+    raw: &str,
+    location: &str,
+) -> crate::storage::StorageResult<String> {
+    Ok(tx.query_row(
+        "SELECT json_set(?1, '$.ipLocation', ?2)",
+        [raw, location],
+        |row| row.get(0),
+    )?)
 }

@@ -59,6 +59,8 @@ pub(crate) use interface::{
 pub(crate) use primitives::string_get_tx;
 pub(crate) use transactions::{
     execute_command_in_transaction, hash_entries_in_transaction, hash_field_matches_in_transaction,
+    hash_value_in_transaction, ordered_hash_entries_in_transaction, set_members_in_transaction,
+    update_existing_string_tx,
 };
 
 #[cfg(test)]

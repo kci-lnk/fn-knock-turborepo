@@ -1226,7 +1226,7 @@ async fn expired_follow_session_auto_grant_is_unauthorized_instead_of_scope_deni
     )
     .await
     .expect("store pending follow-session whitelist");
-    crate::whitelist::publish_deferred_session_auto_whitelist(&state, deferred)
+    crate::whitelist::publish_deferred_session_auto_whitelist(&state, session_id, deferred)
         .await
         .expect("publish follow-session whitelist");
     crate::whitelist::rebuild_whitelist_ipset_snapshots(&state)

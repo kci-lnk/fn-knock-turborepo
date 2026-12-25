@@ -1046,7 +1046,7 @@ async fn failed_authoritative_session_delete_rolls_back_grant_cleanup_for_retry(
     )
     .await
     .expect("pending record");
-    crate::whitelist::publish_deferred_session_auto_whitelist(&state, deferred)
+    crate::whitelist::publish_deferred_session_auto_whitelist(&state, session_id, deferred)
         .await
         .expect("publish record");
 
@@ -2117,4 +2117,77 @@ async fn budget_expiry_rechecks_authority_and_rejects_concurrent_logout() {
     });
     revoked.unwrap();
     assert!(result.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn whitelist_snapshot_pending_promotion_rechecks_live_ownership_and_deadline() {
+    let (_directory, state) = mobility_test_state("publish-recheck").await;
+    let session_id = "publish-recheck";
+    let ip = "203.0.113.91";
+    let store = &state.storage.store;
+    store
+        .add_session(session_id, &test_browser_session(ip), 3600)
+        .await
+        .unwrap();
+    let mut unexpected = vec![];
+    for case in ["expired", "unlinked", "reassigned", "revoked"] {
+        let id = format!("whitelist:{case}");
+        let owner = format!("auth-mobility:login:{session_id}:{case}");
+        let key = crate::whitelist::whitelist_auto_owner_record_key(&owner);
+        assert!(
+            store
+                .add_auth_mobility_pending_whitelist(session_id, &id, &key, 3600)
+                .await
+                .unwrap()
+        );
+        let deadline = if case == "expired" {
+            now_seconds() - 1
+        } else {
+            now_seconds() + 3600
+        };
+        let deferred = crate::whitelist::ensure_pending_session_auto_whitelist(
+            &state,
+            &owner,
+            ip,
+            Some(deadline),
+            None,
+            None,
+            &id,
+        )
+        .await
+        .unwrap();
+        store
+            .update_whitelist_ip_location(&id, ip, "updated")
+            .await
+            .unwrap();
+        match case {
+            "unlinked" => store
+                .remove_auth_mobility_pending_whitelist(session_id, &id)
+                .await
+                .unwrap(),
+            "reassigned" => store
+                .set_string_value_with_optional_ttl(&key, "another", Some(3600))
+                .await
+                .unwrap(),
+            "revoked" => {
+                store.delete_session(session_id).await.unwrap();
+            }
+            _ => {}
+        }
+        if crate::whitelist::publish_deferred_session_auto_whitelist(&state, session_id, deferred)
+            .await
+            .is_ok()
+            || store
+                .get_whitelist_record(&id)
+                .await
+                .unwrap()
+                .is_some_and(|record| record.is_active())
+        {
+            unexpected.push(case);
+        }
+    }
+    assert!(
+        unexpected.is_empty(),
+        "promoted invalid grants: {unexpected:?}"
+    );
 }

@@ -988,9 +988,17 @@ async fn sync_reference(
             let Some(key) = json_reference_key(kind, id) else {
                 return Ok(false);
             };
-            sync_json_ip_location(state, &key, result).await
+            Ok(state
+                .storage
+                .store
+                .update_reference_ip_location(&key, &result.normalized_ip, &result.raw)
+                .await?)
         }
-        "whitelist" => sync_hash_ip_location(state, "fn_knock:whitelist:records", id, result).await,
+        "whitelist" => Ok(state
+            .storage
+            .store
+            .update_whitelist_ip_location(id, &result.normalized_ip, &result.raw)
+            .await?),
         "session-timeline" => sync_session_timeline(state, id, result).await,
         "system-event" => sync_system_event(state, id, result).await,
         _ => Ok(false),
@@ -1004,61 +1012,6 @@ fn json_reference_key(kind: &str, id: &str) -> Option<String> {
         "ssh-blocklist" => Some(format!("fn_knock:ssh_security:blocks:data:{id}")),
         _ => None,
     }
-}
-
-async fn sync_hash_ip_location(
-    state: &AppState,
-    key: &str,
-    field: &str,
-    result: &IpLocationResult,
-) -> anyhow::Result<bool> {
-    let Some(mut record) = state.storage.store.hget_json_value(key, field).await? else {
-        return Ok(false);
-    };
-    if !record_matches_ip(&record, &result.normalized_ip, "ip") {
-        return Ok(false);
-    }
-    if record.get("ipLocation").and_then(Value::as_str) == Some(result.raw.as_str()) {
-        return Ok(true);
-    }
-    if let Some(object) = record.as_object_mut() {
-        object.insert("ipLocation".to_string(), Value::String(result.raw.clone()));
-    } else {
-        return Ok(false);
-    }
-    state
-        .storage
-        .store
-        .hset_json_value(key, field, &record)
-        .await?;
-    Ok(true)
-}
-
-async fn sync_json_ip_location(
-    state: &AppState,
-    key: &str,
-    result: &IpLocationResult,
-) -> anyhow::Result<bool> {
-    let (Some(mut record), ttl) = state.storage.store.get_json_value_with_ttl(key).await? else {
-        return Ok(false);
-    };
-    if !record_matches_ip(&record, &result.normalized_ip, "ip") {
-        return Ok(false);
-    }
-    if record.get("ipLocation").and_then(Value::as_str) == Some(result.raw.as_str()) {
-        return Ok(true);
-    }
-    if let Some(object) = record.as_object_mut() {
-        object.insert("ipLocation".to_string(), Value::String(result.raw.clone()));
-    } else {
-        return Ok(false);
-    }
-    state
-        .storage
-        .store
-        .set_json_value_preserve_ttl(key, &record, ttl)
-        .await?;
-    Ok(true)
 }
 
 async fn sync_session_timeline(
@@ -1161,13 +1114,6 @@ async fn sync_system_event(
         .map_err(Into::into)
 }
 
-fn record_matches_ip(record: &Value, normalized_ip: &str, field: &str) -> bool {
-    record
-        .get(field)
-        .and_then(Value::as_str)
-        .is_some_and(|value| http_utils::normalize_ip(value) == normalized_ip)
-}
-
 fn retry_delay_ms(attempt: i64) -> i64 {
     if attempt <= 1 { 2000 } else { 5000 }
 }
@@ -1189,6 +1135,66 @@ fn value_object(value: Value) -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn location_fixture() -> (tempfile::TempDir, AppState, IpLocationResult) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = {
+            let _env = crate::test_support::EnvGuard::new(&[]);
+            crate::settings::Settings::from_env()
+        };
+        settings.data_dir = dir.path().join("data");
+        settings.sqlite_path = dir.path().join("test.sqlite3");
+        settings.gateway_config_dir = dir.path().join("gateway");
+        settings.go_backend_grpc_addr = "127.0.0.1:1".into();
+        settings.internal_rpc_token = "location-test".into();
+        settings.altcha_hmac_key = Some("location-test".into());
+        let state = AppState::new(settings).await.unwrap();
+        let result = to_location_result(
+            "8.8.8.8",
+            &json!({"code":0,"result":{"country":"US","version":"ipv4"}}),
+        )
+        .unwrap();
+        (dir, state, result)
+    }
+
+    #[tokio::test]
+    async fn whitelist_snapshot_location_sync_keeps_both_copies() {
+        let (_dir, state, result) = location_fixture().await;
+        let store = &state.storage.store;
+        let record: crate::store::WhitelistRecord = serde_json::from_value(json!({
+            "id":"loc", "ip":"8.8.8.8", "targetType":"ip",
+            "source":"manual", "status":"active", "createdAt":123
+        }))
+        .unwrap();
+        store.insert_whitelist_record(&record).await.unwrap();
+        assert!(
+            sync_reference(&state, "whitelist|loc", &result)
+                .await
+                .unwrap()
+        );
+        let updated = store.get_whitelist_record("loc").await.unwrap().unwrap();
+        assert_eq!(updated.ip_location.as_deref(), Some(result.raw.as_str()));
+        assert_eq!(store.typed_whitelist_shadow_mismatch_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn whitelist_snapshot_location_sync_preserves_session_move() {
+        let (_dir, state, result) = location_fixture().await;
+        let store = &state.storage.store;
+        let key = crate::auth_session_keys::session_key("loc");
+        store
+            .set_json_value(&key, &json!({"ip":"8.8.8.8"}))
+            .await
+            .unwrap();
+        let moved = json!({"ip":"192.0.2.1","accessScopes":[]});
+        let (sync, write) = tokio::join!(biased;
+            sync_reference(&state, "session|loc", &result),
+            store.set_json_value(&key, &moved),
+        );
+        sync.unwrap();
+        write.unwrap();
+        assert_eq!(store.get_session_value("loc").await.unwrap(), Some(moved));
+    }
 
     #[test]
     fn analytics_location_snapshot_preserves_cache_precedence_and_state_fallbacks() {

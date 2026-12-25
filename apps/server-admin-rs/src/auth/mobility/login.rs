@@ -49,7 +49,7 @@ async fn publish_login_auto_whitelist(
         if !lease.ensure_valid().await? {
             anyhow::bail!("Login whitelist publication lease was lost");
         }
-        whitelist::publish_deferred_session_auto_whitelist(state, deferred).await?;
+        whitelist::publish_deferred_session_auto_whitelist(state, session_id, deferred).await?;
         if !lease.ensure_valid().await?
             || state.storage.store.get_session(session_id).await?.is_none()
         {

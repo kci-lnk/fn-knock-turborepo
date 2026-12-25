@@ -161,59 +161,78 @@ impl TypedWhitelistRepository {
         Ok(())
     }
 
-    pub(crate) async fn load_one(
+    // Reads may repair stale indexes or rebuild the shadow. Reserve the writer
+    // before reading either representation so the repair uses that same snapshot.
+    pub(crate) async fn transaction<T: Send + 'static>(
         &self,
-        kind: &str,
-        id: &str,
-    ) -> StorageResult<Option<TypedWhitelistDocument>> {
-        let kind = kind.to_string();
-        let id = id.to_string();
+        f: impl FnOnce(&Transaction<'_>) -> StorageResult<T> + Send + 'static,
+    ) -> StorageResult<T> {
         self.manager
             .call(move |conn| {
-                conn.query_row(
-                    "SELECT document_json, sort_score, expires_at, status
-                     FROM whitelist_documents WHERE kind = ?1 AND id = ?2",
-                    params![kind, id],
-                    |row| {
-                        Ok(TypedWhitelistDocument {
-                            kind: if kind == "record" { "record" } else { "region" },
-                            id: id.clone(),
-                            document_json: row.get(0)?,
-                            sort_score: row.get(1)?,
-                            expires_at: row.get(2)?,
-                            status: row.get(3)?,
-                        })
-                    },
-                )
-                .optional()
-                .map_err(Into::into)
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let value = f(&tx)?;
+                tx.commit()?;
+                Ok(value)
             })
             .await
     }
 
-    pub(crate) async fn load_kind(&self, kind: &str) -> StorageResult<Vec<TypedWhitelistDocument>> {
-        let kind = kind.to_string();
-        self.manager
-            .call(move |conn| {
-                let mut statement = conn.prepare(
-                    "SELECT id, document_json, sort_score, expires_at, status
+    #[cfg(test)]
+    pub(crate) async fn load_one(
+        &self,
+        kind: &'static str,
+        id: &str,
+    ) -> StorageResult<Option<TypedWhitelistDocument>> {
+        let id = id.to_owned();
+        self.transaction(move |tx| Self::load_one_tx(tx, kind, &id))
+            .await
+    }
+
+    pub(crate) fn load_one_tx(
+        tx: &Transaction<'_>,
+        kind: &'static str,
+        id: &str,
+    ) -> StorageResult<Option<TypedWhitelistDocument>> {
+        tx.query_row(
+            "SELECT document_json, sort_score, expires_at, status
+                     FROM whitelist_documents WHERE kind = ?1 AND id = ?2",
+            params![kind, id],
+            |row| {
+                Ok(TypedWhitelistDocument {
+                    kind,
+                    id: id.to_owned(),
+                    document_json: row.get(0)?,
+                    sort_score: row.get(1)?,
+                    expires_at: row.get(2)?,
+                    status: row.get(3)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub(crate) fn load_kind_tx(
+        tx: &Transaction<'_>,
+        kind: &'static str,
+    ) -> StorageResult<Vec<TypedWhitelistDocument>> {
+        let mut statement = tx.prepare(
+            "SELECT id, document_json, sort_score, expires_at, status
                      FROM whitelist_documents
                      WHERE kind = ?1
                      ORDER BY sort_score DESC, id DESC",
-                )?;
-                let rows = statement.query_map([kind.as_str()], |row| {
-                    Ok(TypedWhitelistDocument {
-                        kind: if kind == "record" { "record" } else { "region" },
-                        id: row.get(0)?,
-                        document_json: row.get(1)?,
-                        sort_score: row.get(2)?,
-                        expires_at: row.get(3)?,
-                        status: row.get(4)?,
-                    })
-                })?;
-                rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+        )?;
+        let rows = statement.query_map([kind], |row| {
+            Ok(TypedWhitelistDocument {
+                kind,
+                id: row.get(0)?,
+                document_json: row.get(1)?,
+                sort_score: row.get(2)?,
+                expires_at: row.get(3)?,
+                status: row.get(4)?,
             })
-            .await
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
     #[cfg(test)]

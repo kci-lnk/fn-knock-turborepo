@@ -85,3 +85,31 @@ async fn stale_region_cas_cannot_overwrite_compatibility_or_typed_state() {
         .expect("typed current region");
     assert_eq!(typed.document_json, serde_json::to_string(&fresh).unwrap());
 }
+
+#[tokio::test]
+async fn whitelist_snapshot_region_reads_share_the_write_boundary() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::connect(directory.path().join("regions.sqlite3"))
+        .await
+        .unwrap();
+    let mut record = region_record();
+    let (read, write) = tokio::join!(biased;
+        store.get_whitelist_region_group(&record.id),
+        store.insert_whitelist_region_group(&record),
+    );
+    assert!(read.unwrap().is_none());
+    write.unwrap();
+    let old = record.clone();
+    record.comment = Some("changed".into());
+    let (list, write) = tokio::join!(biased;
+        store.list_whitelist_region_groups(),
+        store.insert_whitelist_region_group(&record),
+    );
+    assert_eq!(list.unwrap(), vec![old]);
+    write.unwrap();
+    assert_eq!(
+        store.list_whitelist_region_groups().await.unwrap(),
+        vec![record]
+    );
+    assert_eq!(store.typed_whitelist_shadow_mismatch_count(), 0);
+}

@@ -83,3 +83,59 @@ pub(crate) fn execute_command_in_transaction(
     sync_typed_mobility_tx(tx, sync_mobility)?;
     Ok(output)
 }
+
+pub(crate) fn hash_value_in_transaction(
+    tx: &rusqlite::Transaction<'_>,
+    key: &str,
+    field: &str,
+) -> RedisResult<Option<String>> {
+    purge_expired_tx(tx, key)?;
+    if key_kind_tx(tx, key)?.as_deref() != Some("hash") {
+        return Ok(None);
+    }
+    tx.query_row(
+        "SELECT value FROM runtime_hash WHERE key=?1 AND field=?2",
+        params![key, field],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+/// Equivalent to ZREVRANGE followed by HMGET. Preserve missing members so
+/// the caller can remove stale index entries before releasing the transaction.
+pub(crate) fn ordered_hash_entries_in_transaction(
+    tx: &rusqlite::Transaction<'_>,
+    order: &str,
+    key: &str,
+) -> RedisResult<Vec<(String, Option<String>)>> {
+    purge_expired_tx(tx, order)?;
+    purge_expired_tx(tx, key)?;
+    let mut stmt = tx.prepare(&format!(
+        "SELECT z.member,h.value FROM kv_zset z
+        LEFT JOIN {} h ON h.key=?1 AND h.field=z.member
+        WHERE z.key=?2 ORDER BY z.score DESC,z.member DESC",
+        hash_table(key)
+    ))?;
+    let rows = stmt.query_map(params![key, order], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub(crate) fn set_members_in_transaction(
+    tx: &rusqlite::Transaction<'_>,
+    key: &str,
+) -> RedisResult<Vec<String>> {
+    purge_expired_tx(tx, key)?;
+    query_strings(tx, "SELECT member FROM kv_set WHERE key=?1", &[&key])
+}
+
+pub(crate) fn update_existing_string_tx(
+    tx: &rusqlite::Transaction<'_>,
+    key: &str,
+    value: &str,
+) -> RedisResult<()> {
+    if write_runtime_string(tx, key, value, true)? != 1 {
+        return Err(storage_error("missing string during transactional update"));
+    }
+    Ok(())
+}

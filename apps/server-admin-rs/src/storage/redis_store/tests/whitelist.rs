@@ -1060,3 +1060,289 @@ async fn whitelist_region_migration_compiles_active_records_and_compacts_tombsto
         1
     );
 }
+
+fn snapshot_record(id: &str) -> WhitelistRecord {
+    deserialize_whitelist_record(
+        &json!({
+            "id":id, "ip":"192.0.2.42", "targetType":"ip", "source":"auto",
+            "createdAt":123, "status":"active","expireAt":9_999_999_999_i64
+        })
+        .to_string(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn whitelist_snapshot_concurrent_reads_never_report_atomic_writes_as_drift() {
+    let (_dir, store) = open_test_store().await;
+    let record = snapshot_record("snapshot");
+    // FIFO primary connection: queue the write immediately behind the first read.
+    let (read, write) = tokio::join!(biased;
+        store.get_whitelist_record(&record.id),
+        store.insert_whitelist_record(&record),
+    );
+    write.unwrap();
+    assert!(read.unwrap().is_none());
+    let mut updated = record.clone();
+    updated.comment = Some("updated".into());
+    let (list, write) = tokio::join!(biased;
+        store.list_whitelist_records(),
+        store.replace_whitelist_record(&record, &updated),
+    );
+    write.unwrap();
+    assert_eq!(list.unwrap(), vec![record]);
+    assert_eq!(
+        store.get_whitelist_record(&updated.id).await.unwrap(),
+        Some(updated)
+    );
+    assert_eq!(store.typed_whitelist_shadow_mismatch_count(), 0);
+}
+
+#[tokio::test]
+async fn whitelist_snapshot_index_repair_keeps_pending_grants_hidden_and_promotable() {
+    for missing_all in [false, true] {
+        let (_dir, store) = open_test_store().await;
+        let active = snapshot_record("active");
+        let mut pending = snapshot_record("pending");
+        pending.status = "pending".into();
+        let session_id = "pending-owner";
+        let owner_key = crate::whitelist::whitelist_auto_owner_record_key(session_id);
+        store
+            .set_json_value_ex(
+                &crate::auth_session_keys::session_key(session_id),
+                &json!({
+                    "ip":pending.ip, "userAgent":"test", "loginTime":crate::time_utils::now_iso(),
+                    "totpId":"test","method":"TOTP","credentialId":"test","credentialName":"test",
+                    "expiresAt":crate::time_utils::iso_after_seconds(3600)
+                }),
+                3600,
+            )
+            .await
+            .unwrap();
+        assert!(
+            store
+                .add_auth_mobility_pending_whitelist(session_id, &pending.id, &owner_key, 3600)
+                .await
+                .unwrap()
+        );
+        store
+            .set_string_value_with_optional_ttl(&owner_key, &pending.id, Some(3600))
+            .await
+            .unwrap();
+        store.insert_whitelist_record(&active).await.unwrap();
+        store.insert_whitelist_record(&pending).await.unwrap();
+        let mut conn = store.conn();
+        if missing_all {
+            let _: () = conn.del(WHITELIST_RECORD_ORDER).await.unwrap();
+        } else {
+            conn.zrem(WHITELIST_RECORD_ORDER, &pending.id)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            store.list_whitelist_records().await.unwrap(),
+            vec![active.clone()]
+        );
+        let mut promoted = pending.clone();
+        promoted.status = "active".into();
+        assert!(
+            !store
+                .try_replace_whitelist_record(&pending, &promoted)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            store
+                .promote_pending_whitelist_record(session_id, &owner_key, pending)
+                .await
+                .unwrap(),
+            Some(promoted.clone())
+        );
+        assert_eq!(
+            store.list_whitelist_records().await.unwrap(),
+            vec![promoted, active]
+        );
+        assert_eq!(store.typed_whitelist_shadow_mismatch_count(), 0);
+    }
+}
+
+#[tokio::test]
+async fn whitelist_snapshot_repairs_and_comments_do_not_revoke_but_expiry_does() {
+    let (_dir, store) = open_test_store().await;
+    let initial = store.auth_publication_pending().await.unwrap().unwrap();
+    store
+        .confirm_auth_publication(initial, Some(initial), true, true, true)
+        .await
+        .unwrap();
+    let record = snapshot_record("barrier");
+    store.insert_whitelist_record(&record).await.unwrap();
+    store
+        .update_whitelist_comment(&record.id, "note".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        store
+            .update_whitelist_ip_location(&record.id, &record.ip, "region")
+            .await
+            .unwrap()
+    );
+    store.rebuild_typed_whitelist_from_legacy().await.unwrap();
+    assert_eq!(store.pending_auth_barrier().await.unwrap(), None);
+    store
+        .expire_whitelist_record(&record.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(store.pending_auth_barrier().await.unwrap().unwrap() > initial);
+    assert!(store.list_whitelist_records().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn whitelist_snapshot_enrichment_preserves_expiry_and_cache_generation() {
+    let (_dir, store) = open_test_store().await;
+    let key = crate::auth_session_keys::session_key("location");
+    let raw = r#"{"ip":"192.0.2.42","accessScopes":{"z":true,"a":false}}"#;
+    store
+        .set_string_value_with_optional_ttl(&key, raw, Some(60))
+        .await
+        .unwrap();
+    let expiry = || {
+        let key = key.clone();
+        let conn = store.conn();
+        async move {
+            conn.call(move |db| {
+                Ok(db.query_row(
+                    "SELECT expires_at_ms FROM kv_keys WHERE key=?1",
+                    [key],
+                    |row| row.get::<_, i64>(0),
+                )?)
+            })
+            .await
+            .unwrap()
+        }
+    };
+    let before = expiry().await;
+    let initial = store.auth_publication_pending().await.unwrap().unwrap();
+    store
+        .confirm_auth_publication(initial, Some(initial), true, true, true)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .update_reference_ip_location(&key, "192.0.2.42", "region")
+            .await
+            .unwrap()
+    );
+    assert_eq!(expiry().await, before);
+    assert_eq!(
+        store.get_session_value("location").await.unwrap().unwrap()["ipLocation"],
+        "region"
+    );
+    assert_eq!(store.pending_auth_barrier().await.unwrap(), None);
+    store.delete_session("location").await.unwrap();
+    assert!(
+        !store
+            .update_reference_ip_location(&key, "192.0.2.42", "late")
+            .await
+            .unwrap()
+    );
+    assert!(store.get_session_value("location").await.unwrap().is_none());
+    assert!(store.pending_auth_barrier().await.unwrap().unwrap() > initial);
+}
+
+#[tokio::test]
+async fn whitelist_snapshot_rejects_records_stored_under_another_id() {
+    let (_dir, store) = open_test_store().await;
+    store
+        .insert_whitelist_record(&snapshot_record("expected"))
+        .await
+        .unwrap();
+    store
+        .conn()
+        .hset(
+            WHITELIST_RECORDS,
+            "expected",
+            serde_json::to_string(&snapshot_record("other")).unwrap(),
+        )
+        .await
+        .unwrap();
+    let single = store.get_whitelist_record("expected").await.unwrap();
+    let list = store.list_whitelist_records().await.unwrap();
+    assert!(single.is_none() && list.is_empty());
+}
+
+#[tokio::test]
+async fn whitelist_snapshot_rejects_regions_stored_under_another_id() {
+    let (_dir, store) = open_test_store().await;
+    let mut region = deserialize_whitelist_region_group(r#"{"id":"expected","regions":[{"province":"广东"}],"cidrs":["192.0.2.0/24"],"createdAt":123,"status":"active"}"#).unwrap();
+    store.insert_whitelist_region_group(&region).await.unwrap();
+    region.id = "other".into();
+    store
+        .conn()
+        .hset(
+            WHITELIST_REGION_GROUP_RECORDS,
+            "expected",
+            serde_json::to_string(&region).unwrap(),
+        )
+        .await
+        .unwrap();
+    let single = store.get_whitelist_region_group("expected").await.unwrap();
+    let list = store.list_whitelist_region_groups().await.unwrap();
+    assert!(single.is_none() && list.is_empty());
+}
+
+#[tokio::test]
+async fn whitelist_snapshot_cleanup_preserves_concurrent_and_pending_ip_indexes() {
+    let (_dir, store) = open_test_store().await;
+    let old = snapshot_record("old");
+    let targets = old.concrete_targets();
+    let new = snapshot_record("new");
+    let (cleanup, insert) = tokio::join!(biased;
+        store.cleanup_whitelist_concrete_targets(&targets),
+        store.insert_whitelist_record(&new),
+    );
+    cleanup.unwrap();
+    insert.unwrap();
+    let mut conn = store.conn();
+    let members = conn
+        .smembers(whitelist_ip_records_key(&new.ip))
+        .await
+        .unwrap();
+    assert_eq!(members, vec![new.id.clone()]);
+
+    let mut pending = snapshot_record("waiting");
+    pending.status = "pending".into();
+    store.insert_whitelist_record(&pending).await.unwrap();
+    store.delete_whitelist_record(&new.id).await.unwrap();
+    store
+        .cleanup_whitelist_concrete_targets(&targets)
+        .await
+        .unwrap();
+    assert_eq!(
+        conn.smembers(whitelist_ip_records_key(&pending.ip))
+            .await
+            .unwrap(),
+        vec![pending.id.clone()]
+    );
+    assert!(store.list_whitelist_records().await.unwrap().is_empty());
+    store.delete_whitelist_record(&pending.id).await.unwrap();
+    let removed = store
+        .cleanup_whitelist_concrete_targets(&targets)
+        .await
+        .unwrap();
+    assert_eq!(removed.len(), 1);
+    assert!(
+        conn.smembers(whitelist_ip_records_key(&pending.ip))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !conn
+            .smembers(WHITELIST_IPS)
+            .await
+            .unwrap()
+            .contains(&pending.ip)
+    );
+}

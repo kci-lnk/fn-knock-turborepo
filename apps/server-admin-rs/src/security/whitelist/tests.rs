@@ -686,3 +686,76 @@ fn gateway_trusted_runtime_confirmation_rejects_stale_or_partial_echoes() {
         .is_err()
     );
 }
+
+#[tokio::test]
+async fn whitelist_snapshot_pending_publication_tolerates_only_location_changes() {
+    let (_directory, state) = gateway_trusted_runtime_test_state("pending-location", true).await;
+    let store = &state.storage.store;
+    let mut pending = test_whitelist_record("whitelist:pending-location", "auto");
+    pending.status = "pending".into();
+    pending.expire_at = Some(now_seconds() + 3600);
+    let session_id = "pending-location";
+    let key = whitelist_auto_owner_record_key("pending-location");
+    store
+        .add_session(session_id, &gateway_trusted_test_session(&pending.ip), 3600)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .add_auth_mobility_pending_whitelist(session_id, &pending.id, &key, 3600)
+            .await
+            .unwrap()
+    );
+    store
+        .set_string_value_with_optional_ttl(&key, &pending.id, Some(3600))
+        .await
+        .unwrap();
+    let deferred = || DeferredSessionAutoWhitelist {
+        owner_record_key: key.clone(),
+        record: pending.clone(),
+        previous_targets: Vec::new(),
+    };
+    store.insert_whitelist_record(&pending).await.unwrap();
+    store
+        .update_whitelist_ip_location(&pending.id, &pending.ip, "region")
+        .await
+        .unwrap();
+    assert!(store.list_whitelist_records().await.unwrap().is_empty());
+    let active = publish_deferred_session_auto_whitelist(&state, session_id, deferred())
+        .await
+        .unwrap();
+    assert!(active.is_active());
+    assert_eq!(active.ip_location.as_deref(), Some("region"));
+    assert_eq!(
+        store.get_whitelist_record(&pending.id).await.unwrap(),
+        Some(active)
+    );
+
+    let mut moved = pending.clone();
+    moved.ip = "203.0.113.9".into();
+    store.insert_whitelist_record(&moved).await.unwrap();
+    assert!(
+        publish_deferred_session_auto_whitelist(&state, session_id, deferred())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        store.get_whitelist_record(&pending.id).await.unwrap(),
+        Some(moved)
+    );
+
+    // A revoked grant must never be promoted from an old login snapshot.
+    store.delete_whitelist_record(&pending.id).await.unwrap();
+    assert!(
+        publish_deferred_session_auto_whitelist(&state, session_id, deferred())
+            .await
+            .is_err()
+    );
+    assert!(
+        store
+            .get_whitelist_record(&pending.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

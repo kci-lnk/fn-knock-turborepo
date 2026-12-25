@@ -113,78 +113,30 @@ impl Store {
     pub async fn list_whitelist_region_groups(
         &self,
     ) -> crate::storage::StorageResult<Vec<WhitelistRegionGroupRecord>> {
-        let typed = self
-            .typed
-            .typed_whitelist
-            .load_kind("region")
-            .await
-            .and_then(|documents| {
-                let mut records = documents
+        self.whitelist_snapshot("region list", |tx| {
+            let typed = TypedWhitelistRepository::load_kind_tx(tx, "region").and_then(|docs| {
+                let mut rows = docs
                     .into_iter()
                     .map(whitelist_region_from_typed)
                     .collect::<crate::storage::StorageResult<Vec<_>>>()?;
-                records.retain(WhitelistRegionGroupRecord::is_active);
-                records.sort_by(|left, right| {
-                    right
-                        .created_at
-                        .cmp(&left.created_at)
-                        .then_with(|| right.id.cmp(&left.id))
-                });
-                Ok(records)
+                rows.retain(WhitelistRegionGroupRecord::is_active);
+                Ok(rows)
             });
-        let legacy = self.list_whitelist_region_groups_legacy().await;
-        match (typed, legacy) {
-            (Ok(typed), Ok(legacy)) if typed == legacy => {
-                self.observe_typed_whitelist_shadow_healthy();
-                Ok(typed)
-            }
-            (Ok(_), Ok(legacy)) => {
-                self.observe_typed_whitelist_shadow_failure(
-                    "typed whitelist region list differs from legacy keyspace",
-                );
-                self.rebuild_typed_whitelist_from_legacy().await?;
-                Ok(legacy)
-            }
-            (Err(error), Ok(legacy)) => {
-                self.observe_typed_whitelist_shadow_failure(&format!(
-                    "typed whitelist region list failed; using legacy fallback: {error}"
-                ));
-                self.rebuild_typed_whitelist_from_legacy().await?;
-                Ok(legacy)
-            }
-            (Ok(_), Err(error)) => {
-                self.observe_typed_whitelist_shadow_failure(&format!(
-                    "legacy whitelist region comparison failed; refusing typed-only authorization data: {error}"
-                ));
-                Err(error)
-            }
-            (Err(typed_error), Err(legacy_error)) => Err(crate::storage::storage_error(format!(
-                "typed and legacy whitelist region list reads both failed: typed={typed_error}; legacy={legacy_error}"
-            ))),
-        }
-    }
-
-    pub(super) async fn list_whitelist_region_groups_legacy(
-        &self,
-    ) -> crate::storage::StorageResult<Vec<WhitelistRegionGroupRecord>> {
-        let mut conn = self.conn();
-        let ids: Vec<String> = conn.zrevrange(WHITELIST_REGION_GROUP_ORDER, 0, -1).await?;
-        let mut stale_ids = Vec::new();
-        let mut records = if ids.is_empty() {
-            Vec::new()
-        } else {
-            let raws: Vec<Option<String>> = redis::cmd("HMGET")
-                .arg(WHITELIST_REGION_GROUP_RECORDS)
-                .arg(ids.clone())
-                .query_async(&mut conn)
-                .await?;
+            let entries = redis::ordered_hash_entries_in_transaction(
+                tx,
+                WHITELIST_REGION_GROUP_ORDER,
+                WHITELIST_REGION_GROUP_RECORDS,
+            )?;
+            let mut stale_ids = Vec::new();
             let mut records = Vec::new();
-            for (id, raw) in ids.into_iter().zip(raws) {
+            for (id, raw) in entries {
                 let Some(raw) = raw else {
                     stale_ids.push(id);
                     continue;
                 };
-                let Some(record) = deserialize_whitelist_region_group(&raw) else {
+                let Some(record) =
+                    deserialize_whitelist_region_group(&raw).filter(|row| row.id == id)
+                else {
                     stale_ids.push(id);
                     continue;
                 };
@@ -194,22 +146,23 @@ impl Store {
                     stale_ids.push(id);
                 }
             }
-            records
-        };
-        if !stale_ids.is_empty() {
-            let mut pipe = redis::pipe();
-            pipe.zrem(WHITELIST_REGION_GROUP_ORDER, stale_ids.clone())
-                .ignore();
-            pipe.zrem(WHITELIST_REGION_GROUP_EXPIRY, stale_ids).ignore();
-            let _: () = pipe.query_async(&mut conn).await?;
-        }
-        records.sort_by(|left, right| {
-            right
-                .created_at
-                .cmp(&left.created_at)
-                .then_with(|| right.id.cmp(&left.id))
-        });
-        Ok(records)
+
+            if !stale_ids.is_empty() {
+                let mut pipe = redis::pipe();
+                pipe.zrem(WHITELIST_REGION_GROUP_ORDER, stale_ids.clone())
+                    .ignore();
+                pipe.zrem(WHITELIST_REGION_GROUP_EXPIRY, stale_ids).ignore();
+                pipe.query_in_transaction::<()>(tx)?;
+            }
+            records.sort_by(|left, right| {
+                right
+                    .created_at
+                    .cmp(&left.created_at)
+                    .then_with(|| right.id.cmp(&left.id))
+            });
+            Ok((typed, records))
+        })
+        .await
     }
 
     pub async fn insert_whitelist_region_group(
@@ -328,45 +281,62 @@ impl Store {
         &self,
         targets: &[WhitelistConcreteTarget],
     ) -> crate::storage::StorageResult<Vec<WhitelistConcreteTarget>> {
-        let active_records = self.list_whitelist_records().await?;
-        let active_region_policies = self
-            .list_whitelist_region_groups()
-            .await?
-            .into_iter()
-            .filter_map(|record| record.policy())
-            .collect::<Vec<_>>();
-        let active_region_policy = crate::cidr::union_ip_sets(active_region_policies.iter());
-        let mut removed = Vec::new();
-        let mut conn = self.conn();
-        let mut pipe = redis::pipe();
-
-        for target in unique_concrete_targets(targets) {
-            let still_active = active_records.iter().any(|record| {
-                record.concrete_targets().iter().any(|candidate| {
-                    candidate.target == target.target && candidate.target_type == target.target_type
-                })
-            });
-            if still_active {
-                continue;
-            }
-            if target.target_type == "cidr" && active_region_policy.contains_cidr(&target.target) {
-                continue;
-            }
-
-            if target.target_type == "cidr" {
-                pipe.srem(WHITELIST_CIDR_RECORDS, &target.record_id)
-                    .ignore();
-            } else {
-                pipe.srem(WHITELIST_IPS, &target.target).ignore();
-                pipe.del(whitelist_ip_records_key(&target.target)).ignore();
-            }
-            removed.push(target);
+        if targets.is_empty() {
+            return Ok(Vec::new());
         }
-
-        if !removed.is_empty() {
-            let _: () = pipe.query_async(&mut conn).await?;
-        }
-        Ok(removed)
+        let targets = unique_concrete_targets(targets);
+        self.typed
+            .typed_whitelist
+            .transaction(move |tx| {
+                // A new or pending grant can share an IP with the removed grant.
+                // Decide what to prune under the same write lock as the deletion.
+                let referenced = Self::indexed_whitelist_records_tx(tx)?
+                    .into_iter()
+                    .flat_map(|record| record.concrete_targets())
+                    .map(|target| (target.target_type, target.target))
+                    .collect::<BTreeSet<_>>();
+                let mut policies = Vec::new();
+                if targets.iter().any(|target| target.target_type == "cidr") {
+                    for (id, raw) in redis::ordered_hash_entries_in_transaction(
+                        tx,
+                        WHITELIST_REGION_GROUP_ORDER,
+                        WHITELIST_REGION_GROUP_RECORDS,
+                    )? {
+                        if let Some(region) =
+                            raw.as_deref().and_then(deserialize_whitelist_region_group)
+                            && region.id == id
+                            && region.is_active()
+                            && let Some(policy) = region.policy()
+                        {
+                            policies.push(policy);
+                        }
+                    }
+                }
+                let active_region_policy = crate::cidr::union_ip_sets(policies.iter());
+                let mut removed = Vec::new();
+                let mut pipe = redis::pipe();
+                for target in targets {
+                    if referenced.contains(&(target.target_type.clone(), target.target.clone())) {
+                        continue;
+                    }
+                    if target.target_type == "cidr" {
+                        if active_region_policy.contains_cidr(&target.target) {
+                            continue;
+                        }
+                        pipe.srem(WHITELIST_CIDR_RECORDS, &target.record_id)
+                            .ignore();
+                    } else {
+                        pipe.srem(WHITELIST_IPS, &target.target).ignore();
+                        pipe.del(whitelist_ip_records_key(&target.target)).ignore();
+                    }
+                    removed.push(target);
+                }
+                if !removed.is_empty() {
+                    pipe.query_in_transaction::<()>(tx)?;
+                }
+                Ok(removed)
+            })
+            .await
     }
 
     pub async fn list_whitelist_active_concrete_targets(
@@ -402,23 +372,32 @@ impl Store {
             .await
     }
 
-    pub(super) async fn rebuild_whitelist_indexes(
-        &self,
+    fn indexed_whitelist_records_tx(
+        tx: &tokio_rusqlite::rusqlite::Transaction<'_>,
     ) -> crate::storage::StorageResult<Vec<WhitelistRecord>> {
-        let mut conn = self.conn();
-        let all: HashMap<String, String> = conn.hgetall(WHITELIST_RECORDS).await?;
-        let existing_ips: Vec<String> = conn.smembers(WHITELIST_IPS).await.unwrap_or_default();
+        let all = redis::hash_entries_in_transaction(tx, WHITELIST_RECORDS)?;
         let mut records = Vec::new();
-
-        for raw in all.values() {
-            let Some(record) = deserialize_whitelist_record(raw) else {
-                continue;
-            };
-            if record.is_active() {
+        for (id, raw) in all {
+            if let Some(record) = deserialize_whitelist_record(&raw)
+                && record.id == id
+                && (record.is_active() || record.status == "pending")
+            {
                 records.push(record);
             }
         }
-        records.sort_by_key(|record| std::cmp::Reverse(record.created_at));
+        Ok(records)
+    }
+
+    pub(super) fn rebuild_whitelist_indexes_tx(
+        tx: &tokio_rusqlite::rusqlite::Transaction<'_>,
+    ) -> crate::storage::StorageResult<Vec<WhitelistRecord>> {
+        let existing_ips = redis::set_members_in_transaction(tx, WHITELIST_IPS)?;
+        let mut records = Self::indexed_whitelist_records_tx(tx)?;
+        records.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
 
         let mut pipe = redis::pipe();
         pipe.del(WHITELIST_RECORD_ORDER).ignore();
@@ -436,7 +415,9 @@ impl Store {
             }
             queue_whitelist_indexes(&mut pipe, record);
         }
-        let _: () = pipe.query_async(&mut conn).await?;
+        pipe.query_in_transaction::<()>(tx)?;
+        // Promotion reuses these indexes; pending grants are not active yet.
+        records.retain(WhitelistRecord::is_active);
         Ok(records)
     }
 

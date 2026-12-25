@@ -1,3 +1,4 @@
+import { axiosBrowser } from "../../packages/frontend-core/src/axios-browser";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import tailwindcss from "@tailwindcss/vite";
@@ -40,6 +41,7 @@ export default defineConfig({
   },
   publicDir: path.resolve(__dirname, "../../packages/icons"),
   plugins: [
+    axiosBrowser,
     vue({
       template: {
         compilerOptions: {

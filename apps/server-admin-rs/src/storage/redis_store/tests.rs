@@ -21,3 +21,4 @@ mod security;
 mod synology;
 mod trace_id;
 mod whitelist;
+mod whitelist_typed;

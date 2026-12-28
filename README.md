@@ -236,6 +236,7 @@ Go 网关源码默认从相邻目录 `../Go-Reauth-Proxy` 读取，也可以通�
 | `npm run fn-knock:windows:test`                | 运行 Windows 原生构建检查                |
 | `npm run fn-knock:windows:build`               | 构建 Windows x86_64 unsigned NSIS 安装包 |
 | `npm run quality:check`                       | 执行完整质量门禁（含发布链路测试）       |
+| `npm run a11y:audit`                          | 运行浏览器无障碍检查，需先构建前后端和网关 |
 | `npm run fn-knock:release:test`                | 检查打包与发布链路契约，不替代完整质量门禁 |
 | `npm run fn-knock:release:preflight -- vX.Y.Z` | 校验版本与发布前置条件                   |
 | `npm run release status`                       | 查看当前发布版本状态                     |
@@ -246,10 +247,10 @@ Go 网关源码默认从相邻目录 `../Go-Reauth-Proxy` 读取，也可以通�
 
 ## 发版流程与必查项
 
-发布新版本时，建议在本仓库和相邻的 `../Go-Reauth-Proxy` 均为干净工作区时运行 `npm run release prepare patch`（也可使用 `minor`、`major` 或明确的 `X.Y.Z`）。该工具会同步两个仓库内的所有产品版本。提交并推送网关版本改动后，将其完整提交 SHA 写入主仓库的 `version.json.gatewayCommit`，再执行 `npm run release check`。发布流水线从这个提交构建网关。工具从上一个版本 Tag 后的提交生成 release notes；Go 仓库位于其他位置时可设置 `FN_KNOCK_GO_REAUTH_PROXY_DIR`。使用 `--dry-run` 可先预览，使用 `--notes-file <path>` 可指定发布说明。发布说明使用中文，并在提交前完成人工编辑。工具不会自动提交、打 Tag 或推送。
+发布新版本时，建议在本仓库和相邻的 `../Go-Reauth-Proxy` 均为干净工作区时运行 `npm run release prepare patch`（也可使用 `minor`、`major` 或明确的 `X.Y.Z`）。该工具会同步两个仓库内的所有产品版本。在本地提交网关版本改动后，将其完整提交 SHA 写入主仓库的 `version.json.gatewayCommit`，再执行 `npm run release check`。发布流水线从这个提交构建网关。工具从上一个版本 Tag 后的提交生成 release notes；Go 仓库位于其他位置时可设置 `FN_KNOCK_GO_REAUTH_PROXY_DIR`。使用 `--dry-run` 可先预览，使用 `--notes-file <path>` 可指定发布说明。发布说明使用中文，并在提交前完成人工编辑。工具不会自动提交、打 Tag 或推送。
 
 > [!IMPORTANT]
-> **推送发版 Tag 前，必须对最终待发布内容执行完整 `npm run quality:check`。** `release prepare` / `release check` 主要检查版本、控制 API 契约和发布元数据；`fn-knock:release:test` 检查打包与发布链路契约，均不等于完整质量门禁。仅通过这些命令、编译成功或部分测试通过，不能作为发版依据。`quality:check` 已包含 `fn-knock:release:test`，无需重复单独运行。
+> **推送发版 Tag 前，必须对最终待发布内容执行完整 `npm run quality:check` 和[独立的 a11y 检查](#发版前的-a11y-检查)。** 当前 `quality:check` 和 `release.yml` 均未包含 `npm run a11y:audit`。普通 CI 的 `accessibility` 任务只在定时或手动触发时运行。`release prepare` / `release check` 主要检查版本、控制 API 契约和发布元数据；`fn-knock:release:test` 检查打包与发布链路契约，均不等于完整质量门禁。仅通过这些命令、编译成功或部分测试通过，不能作为发版依据。`quality:check` 已包含 `fn-knock:release:test`，无需重复单独运行。
 
 ### 为什么曾经反复修复并重跑 CI
 
@@ -257,6 +258,13 @@ Go 网关源码默认从相邻目录 `../Go-Reauth-Proxy` 读取，也可以通�
 - API 变更存在多处同步点：`v2.4.9` 删除路由后，测试仍期望 456 个接口，实际为 454；`v2.4.11` 新增接口后，测试仍期望 458 个，实际为 461，同时遗漏 `http3` / `email` 的 Swagger 中文映射。生成 OpenAPI 成功并不代表路由覆盖、中文摘要等测试也通过。
 - 普通 CI 的触发方式有空档：当前 `.github/workflows/ci.yml` 不监听普通 `main` push，且定时任务跳过 `quality`。历史成功记录、夜间 CI 成功或推送分支成功，都不能证明当前待发版提交通过了完整质量门禁。
 - Release 中质量门禁和耗时的多平台构建并行启动；质量门禁失败后修复并移动 Tag，会让构建重新执行。应在推 Tag 前发现这类确定性问题。
+
+### v2.6.5 发版复盘
+
+- **跳号与中文说明**。这次从 2.6.3 跳过 2.6.4，使用 `npm run release prepare 2.6.5`。下次需要跳号时显式指定目标版本，先用 `--dry-run` 预览。已有人工编辑的说明时用 `--notes-file <path>` 保留原文，核对已撤销的功能没有写入说明。
+- **依赖升级会影响首屏体积**。这次 `npm ci` 成功，但审计仍报告 Axios 和 postcss-selector-parser 漏洞。更新后检查各工作区的锁定版本，重新执行 `npm ci`、`npm audit` 和 `npm run frontend:budget`。当时 Axios 1.23.0 使后台和鉴权首页分别超出 Brotli 预算 3.5 KiB 和 3.0 KiB。最终使用审计通过的 1.22.0，并从生产构建移除未使用的 Fetch 备用适配器。后续升级 Axios 或改用 Fetch 时，复核 `packages/frontend-core/src/axios-browser.ts`、请求行为和上传进度。
+- **尽早检查源码行数和类型**。这次事件描述文件为 332 行（上限 330），白名单测试为 1348 行（上限 1200）。分别拆出样式函数和存储测试后通过。共享构建代码使用的 `replaceAll` 也曾超出鉴权前端的 TypeScript 目标。可先跑 `npm run source:hotspots` 和 `npm run check-types`，保留原有上限和测试覆盖，修复后再跑完整门禁。
+- **预留编译空间**。这次 Rust 增量缓存占用数十 GiB，构建时磁盘一度只剩 4.4 GiB。开始前用 `df -h .` 和 `du -sh apps/server-admin-rs/target/debug/incremental` 检查空间，避免在编译期间清理正在使用的缓存。
 
 ### API 改动后的同步顺序
 
@@ -286,9 +294,44 @@ npm run quality:check
 
 检查工具版本以 `.github/workflows/release.yml` 为准；安全审计需注意 CI 固定的 RustSec 数据库版本。命令必须执行结束且退出码为 0；失败后先修复和复测，不能跳过测试或降低检查要求。期间如果继续修改源码、版本、依赖或生成文件，须重新验证最终内容，不能沿用修改前的结果。
 
-通过后先提交、推送 Go 仓库，再提交、推送主仓库。若本地无法覆盖 CI 环境，或直接在 `main` 开发，推 Tag 前先运行 `gh workflow run ci.yml --ref main`，用 `gh run list` 找到该次运行并以 `gh run watch <运行 ID> --exit-status` 跟进；确认运行的 `headSha` 正是待打 Tag 的提交且 `quality` 通过。不要将 `release.yml` 的试跑当作普通质量检查。
+### 发版前的 a11y 检查
 
-最后才推送与 `version.json` 一致的 Tag，并跟进 Release 的质量门禁、所有平台构建和 `publish` 任务。只有正式 Release 已发布才算完成。已发布的版本不可移动 Tag 或覆盖产物；后续修复应发新版本。
+从仓库根目录执行。先完成上面的依赖安装和版本检查，确认 Go 网关工作区干净，且 HEAD 与 `version.json.gatewayCommit` 一致。下面的命令按普通 CI 的方式构建待发布版本并启动本地检查。Linux 环境缺少浏览器系统依赖时，使用 `npx playwright install --with-deps chromium`。
+
+```bash
+(
+  set -eu
+  gateway_dir="${FN_KNOCK_GO_REAUTH_PROXY_DIR:-../Go-Reauth-Proxy}"
+  version="$(node -p 'require("./version.json").version')"
+  sha="$(node -p 'require("./version.json").gatewayCommit')"
+  test "$(git -C "$gateway_dir" rev-parse HEAD)" = "$sha"
+  test -z "$(git -C "$gateway_dir" status --porcelain)"
+
+  npx playwright install chromium
+  npx turbo run build --filter=server-admin-view --filter=server-auth-view
+  npm run runtime:build
+  audit_dir="$(mktemp -d /tmp/fn-knock-a11y.XXXXXXXX)"
+  trap 'rm -rf "$audit_dir"' EXIT
+  go -C "$gateway_dir" build -trimpath \
+    -ldflags "-s -w -X go-reauth-proxy/pkg/version.Version=$version -X go-reauth-proxy/pkg/version.Commit=$sha" \
+    -o "$audit_dir/go-reauth-proxy" ./cmd/server
+
+  unset FN_KNOCK_A11Y_AFFORDANCE_ONLY FN_KNOCK_A11Y_ADMIN_URL FN_KNOCK_A11Y_AUTH_URL
+  FN_KNOCK_A11Y_GATEWAY_BIN="$audit_dir/go-reauth-proxy" \
+  FN_KNOCK_RUNTIME_SERVER_BIN="$PWD/apps/server-admin-rs/target/runtime-test/server-admin-rs" \
+    npm run a11y:audit
+)
+```
+
+以完整审计退出码为 0 且报告 `0 violations` 为通过标准。v2.6.5 覆盖了 224 组后台路由与主题组合、鉴权页面状态、键盘和焦点流程。扫描数量会随页面变化。尤其注意明暗主题下的事件标题、徽标对比度和键盘焦点。修改代码、依赖或构建配置后，重新构建并复跑完整门禁和 a11y。
+
+### 推送与发布确认
+
+两项本地门禁通过后，先推送网关提交，再提交并推送主仓库。直接在 `main` 开发或本地无法覆盖 CI 环境时，默认先运行 `gh workflow run ci.yml --ref main`，用 `gh run list` 找到运行并以 `gh run watch <运行 ID> --exit-status` 跟进，确认 `headSha` 与待打 Tag 的提交一致，且质量和无障碍检查均通过。**本次 v2.6.5 按明确要求跳过了 main CI。以后如明确跳过 main CI，仍需完成上述两项本地门禁。** 不要将 `release.yml` 的试跑当作普通质量检查。
+
+最后推送与 `version.json` 一致的 Tag。用 `gh run list --commit "$(git rev-parse HEAD)"` 找到该提交的 Release 和 macOS CLI，分别用 `gh run watch <运行 ID> --exit-status` 跟进。macOS 两个架构可能分时排队，先看具体任务状态，避免重复推送。失败时用 `gh run view <运行 ID> --log-failed` 定位原因。仅需重试时用 `gh run rerun <运行 ID> --failed`。修改源码后须重新验证最终提交。
+
+完成后用 `gh release view <Tag> --json isDraft,isPrerelease,publishedAt,assets,url` 核对正式发布状态和附件。草稿即使已有附件也未发布。稳定版还要确认 GitHub Latest、Docker `latest`、COS/CDN 和 `update-moo-index`。已发布的版本不可移动 Tag 或覆盖产物，后续修复应发新版本。
 
 `version.json` 的 `releaseChannel` 控制发布渠道，可取 `stable` 或 `beta`。Beta 仍使用纯数字 `X.Y.Z` 版本号和 `vX.Y.Z` Tag，但 GitHub Release 会标记为 Pre-release；CI 只发布固定版本的安装包与 Docker 镜像，不更新 Docker `latest`、腾讯 COS/CDN、自动更新清单或 GitHub Latest Release。发布说明必须明确提醒用户这是测试版本。
 

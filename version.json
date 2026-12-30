@@ -1,8 +1,8 @@
 {
-  "version": "2.6.5",
+  "version": "2.6.6",
   "releaseChannel": "stable",
   "githubUrl": "https://github.com/kci-lnk/fn-knock-turborepo",
-  "gatewayCommit": "a77091e939be7a31272d72c25e31ce28c9e41642",
+  "gatewayCommit": "e50ad37d040d17b5984c1ad1da897ea1c69d92c8",
   "backupSchemaVersion": 1,
   "backupImportMinVersion": "1.4.0"
 }

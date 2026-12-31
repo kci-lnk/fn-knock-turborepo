@@ -14,6 +14,7 @@ const KNOWN_PACKAGE_TYPES = [
   "fpk",
   "ipk",
   "apk",
+  "openwrt-restore",
   "synology",
   "linux",
   "macos",
@@ -148,6 +149,14 @@ const packageIdentity = (artifact) => {
           ? `files/${artifact.version}/arm64/${name}`
           : `files/${artifact.version}/${name}`,
     };
+  }
+  if (artifact.platform === "openwrt-restore" && architecture === "all") {
+    const format = name.endsWith(".ipk") ? "ipk" : "apk";
+    const expected = format === "ipk"
+      ? `luci-app-fn-knock-restore_${artifact.version}-1_all.ipk`
+      : `luci-app-fn-knock-restore-${artifact.version}-r1.apk`;
+    if (name !== expected) fail("invalid restore package identity");
+    return { type: "openwrt-restore", arch: format, key: `files/${artifact.version}/openwrt/restore/${name}` };
   }
   if (artifact.platform === "openwrt" && name.endsWith(".ipk")) {
     return {
@@ -431,10 +440,10 @@ export const buildReleasePlan = async ({
     manifest.version !== version ||
     manifest.tag !== `v${version}` ||
     !Array.isArray(manifest.artifacts) ||
-    ![24, 26].includes(manifest.artifacts.length)
+    ![24, 26, 28].includes(manifest.artifacts.length)
   ) {
     fail(
-      "release-manifest.json does not describe an expected 24- or 26-file release",
+      "release-manifest.json does not describe an expected 24-, 26- or 28-file release",
     );
   }
 
@@ -522,7 +531,10 @@ export const buildReleasePlan = async ({
   const liteCount = [...liteAssets.keys()].filter((name) =>
     artifactNames.has(name),
   ).length;
-  if (manifest.artifacts.length !== 24 + liteCount || liteCount === 1) {
+  const helperCount = Object.keys(packages["openwrt-restore"]).length;
+  if (helperCount === 1 || (helperCount && liteCount !== 2)) fail("incomplete OpenWrt restore package pair");
+  if (!helperCount) delete packages["openwrt-restore"];
+  if (manifest.artifacts.length !== 24 + liteCount + helperCount || liteCount === 1) {
     fail("expected both GitHub-only Lite FPKs in a 26-file release");
   }
 

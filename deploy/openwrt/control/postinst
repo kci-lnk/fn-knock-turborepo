@@ -24,7 +24,8 @@ if command -v uci >/dev/null 2>&1; then
 	fi
 fi
 
-if [ -x /etc/init.d/fn-knock ]; then
+# The independent restore job starts the service only after its archive is ready.
+if [ -x /etc/init.d/fn-knock ] && [ ! -f /etc/fn-knock/restore/hold-start ]; then
 	/etc/init.d/fn-knock enable >/dev/null 2>&1 || true
 	/etc/init.d/fn-knock restart >/dev/null 2>&1 || true
 fi

@@ -165,6 +165,14 @@ impl TunnelProcessAdapter for FrpcProcessAdapter {
     }
 
     async fn set_expected_stop(&self, expected: bool) {
+        if expected {
+            self.state
+                .tunnel
+                .frpc_connected
+                .write()
+                .await
+                .remove(&self.meta.id);
+        }
         let mut connection = self.connection.lock().await;
         connection.set_expected_stop(expected);
     }
@@ -357,6 +365,14 @@ async fn emit_frpc_connectivity_with_state(
     message: Option<&str>,
     pid: Option<u32>,
 ) {
+    {
+        let mut connected_pids = state.tunnel.frpc_connected.write().await;
+        if let (true, Some(pid)) = (connected, pid) {
+            connected_pids.insert(meta.id.clone(), pid);
+        } else {
+            connected_pids.remove(&meta.id);
+        }
+    }
     let event_message = message.map(|value| format!("{}: {value}", meta.name));
     if connected {
         let mut connection = connection.lock().await;

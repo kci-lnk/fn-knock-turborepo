@@ -110,7 +110,11 @@ pub(in crate::system::maintenance) async fn write_automatic_backup_archive(
         Uuid::new_v4()
     ));
     let write_result = async {
-        let mut file = fs::File::create(&temp_path).await?;
+        let mut options = fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(&temp_path).await?;
         for chunk in archive.buffer.chunks() {
             file.write_all(chunk).await?;
         }

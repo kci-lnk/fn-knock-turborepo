@@ -200,6 +200,7 @@ pub(crate) async fn run_with_settings(
     // without masquerading as an external service stop in the supervisor.
     let runtime_shutdown = shutdown.child_token();
     let state = AppState::new_with_shutdown(settings.clone(), runtime_shutdown.clone()).await?;
+    crate::frpc::backup::recover(&state).await?;
     wait_for_gateway_control_plane(
         &state,
         &runtime_shutdown,
@@ -210,6 +211,7 @@ pub(crate) async fn run_with_settings(
         )?,
     )
     .await?;
+    let restore_job = crate::maintenance::openwrt::consume(&state).await?;
     // Apply the restored GOGC/memory-limit pair before expensive migrations,
     // listener readiness, or production traffic can create a startup spike.
     startup_gateway::sync_memory(
@@ -427,6 +429,9 @@ pub(crate) async fn run_with_settings(
     state.spawn_background("startup-memory-trim", async move {
         memory::trim_allocated_memory_after(Duration::from_secs(5)).await;
     });
+    if let Some(job) = restore_job {
+        job.ready(&state).await;
+    }
     if let Some(ready) = ready {
         let _ = ready.send(());
     }

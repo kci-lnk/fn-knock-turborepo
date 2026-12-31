@@ -1,0 +1,7 @@
+/lib/upgrade/keep.d/fn-knock-restore
+/usr/share/luci/menu.d/luci-app-fn-knock-restore.json
+/usr/share/rpcd/acl.d/luci-app-fn-knock-restore.json
+/usr/share/fn-knock-restore/
+/www/luci-static/resources/view/fn-knock-restore.js
+/usr/libexec/fn-knock-restore
+/etc/init.d/fn-knock-restore

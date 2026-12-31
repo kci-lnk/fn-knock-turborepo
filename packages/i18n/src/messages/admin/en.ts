@@ -1216,7 +1216,8 @@ export const enAdmin = {
       "Importing overwrites the current configuration and refreshes the page when complete.",
     exportBackup: "Export backup",
     exportHintBefore: "Generate a",
-    exportHintAfter: "archive. Keep one before changing configuration.",
+    exportHintAfter:
+      "archive. Keep it private. It may contain FRP tokens and other credentials.",
     exporting: "Exporting...",
     exportToFnos: "Export to FNOS",
     exportToLocal: "Export to local device",
@@ -1260,7 +1261,7 @@ export const enAdmin = {
     pickerConfirmText: "Use this backup",
     confirmImportTitle: "Confirm import",
     confirmImportDescription:
-      "This clears the current configuration first, then restores from the selected backup file.",
+      "Only import trusted backups. This replaces your settings and automatically starts FRP tunnels enabled in the backup.",
     importingNow: "Importing...",
     confirmImport: "Confirm import",
     dangerZoneTitle: "Cleanup",

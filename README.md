@@ -94,6 +94,8 @@ flowchart LR
 | Linux         | x86_64 / ARM64 / ARMv7          | [一键安装](https://www.fnknock.cn/linux) · [部署文档](https://docs.fnknock.cn/quick-start/linux-deployment)                                                                                                                                   |
 | macOS         | macOS 13+ Intel / Apple Silicon | `curl -fsSL https://cdn.fnknock.cn/macos/install.sh \| sudo bash` · [部署说明](./deploy/macos/README.md)                                                                                                                                      |
 
+OpenWrt 刷机前，请在支持 FRP 完整备份的版本上重新导出 `.knock`，将备份保存在路由器以外。参见[保留配置升级与全新刷机的 LuCI 恢复步骤](./deploy/openwrt/README.md#luci-恢复助手)。
+
 ### Moo 应用源
 
 标准版和 Lite 的 amd64 与 arm64 签名安装包可在 [GitHub Releases](https://github.com/kci-lnk/fn-knock-turborepo/releases) 的 Assets 中下载。Lite 安装包文件名以 `fn-knock-lite-` 开头。

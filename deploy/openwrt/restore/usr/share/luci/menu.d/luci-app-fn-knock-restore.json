@@ -1,0 +1,8 @@
+{
+  "admin/services/fn-knock-restore": {
+    "title": "敲门恢复助手",
+    "order": 6,
+    "action": { "type": "view", "path": "fn-knock-restore" },
+    "depends": { "acl": ["luci-app-fn-knock-restore"] }
+  }
+}

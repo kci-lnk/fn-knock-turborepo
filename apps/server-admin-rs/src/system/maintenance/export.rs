@@ -59,13 +59,16 @@ pub(super) async fn export_backup_payload(state: &AppState) -> anyhow::Result<Va
     // Anchor TTL aging before the snapshot starts so time spent reading and
     // packaging the archive can never extend a key's lifetime on restore.
     let exported_at = time_utils::now_iso();
+    let _frpc = state.tunnel.frpc_config_lock.lock().await;
     let mut entries = state
         .storage
         .store
         .export_backup_entries_by_prefix_limited(
             KNOCK_BACKUP_PREFIX,
             MAX_BACKUP_ARCHIVE_SIZE,
-            should_export_backup_key,
+            // FRP metadata is rebuilt from the same typed instances as the
+            // protected snapshot, never copied from arbitrary legacy keys.
+            |k| should_export_backup_key(k) && !crate::frpc::backup::is_instance_key(k),
         )
         .await?;
     for entry in &entries {
@@ -81,13 +84,13 @@ pub(super) async fn export_backup_payload(state: &AppState) -> anyhow::Result<Va
             );
         }
     }
+    let protected_credentials = export_protected_credentials(state, &mut entries).await?;
     entries.sort_by(|left, right| {
         node_locale_compare_ordering(
             left.get("key").and_then(Value::as_str).unwrap_or(""),
             right.get("key").and_then(Value::as_str).unwrap_or(""),
         )
     });
-    let protected_credentials = export_protected_credentials(state).await?;
     let mut payload = json!({
         "version": APP_BACKUP_SCHEMA_VERSION,
         "app_version": APP_LOCAL_VERSION,
@@ -245,6 +248,7 @@ pub(super) fn should_export_backup_key(key: &str) -> bool {
 
 pub(super) fn should_snapshot_backup_import_key(key: &str) -> bool {
     should_export_backup_key(key)
+        || crate::frpc::backup::snapshot_key(key)
         || matches!(
             key,
             AUTOMATIC_BACKUP_CONFIG_KEY | AUTOMATIC_BACKUP_RUNTIME_KEY | backup_email::EMAIL_KEY

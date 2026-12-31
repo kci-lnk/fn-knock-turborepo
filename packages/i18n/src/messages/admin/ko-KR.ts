@@ -1204,7 +1204,7 @@ export const koKRAdmin = {
     exportBackup: "백업 내보내기",
     exportHintBefore: "",
     exportHintAfter:
-      "형식의 백업 파일을 생성합니다. 설정을 변경하기 전에 백업해 두는 것을 권장합니다.",
+      "파일에는 FRP 토큰 등의 인증 정보가 포함될 수 있으니 안전하게 보관하세요.",
     exporting: "내보내는 중...",
     exportToFnos: "FNOS로 내보내기",
     exportToLocal: "이 기기로 내보내기",
@@ -1247,7 +1247,7 @@ export const koKRAdmin = {
     pickerConfirmText: "이 백업 사용",
     confirmImportTitle: "가져오기 확인",
     confirmImportDescription:
-      "현재 설정을 모두 지운 뒤 선택한 백업 파일의 내용으로 복원합니다.",
+      "신뢰할 수 있는 백업만 가져오세요. 현재 설정을 덮어쓰고 백업에서 활성화된 FRP 터널을 자동으로 시작합니다.",
     importingNow: "가져오는 중...",
     confirmImport: "가져오기 확인",
     dangerZoneTitle: "정리",

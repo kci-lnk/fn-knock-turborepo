@@ -309,6 +309,10 @@ pub struct TunnelState {
     pub cloudflare_ingress_port: u16,
     /// Owns all supervised tunnel process actors for this application state.
     pub supervisors: TunnelSupervisorRegistry,
+    /// Guards instance files, configuration and supervisor creation during restore.
+    pub frpc_config_lock: Mutex<()>,
+    /// Process IDs for which frpc has emitted a connection event.
+    pub frpc_connected: RwLock<HashMap<String, u32>>,
     /// Serializes read-modify-write updates to the legacy aggregate tunnel
     /// runtime record shared by frpc and cloudflared supervisors.
     pub runtime_update_lock: Mutex<()>,
@@ -338,6 +342,8 @@ impl TunnelState {
         Self {
             cloudflare_ingress_port,
             supervisors: TunnelSupervisorRegistry::default(),
+            frpc_config_lock: Mutex::new(()),
+            frpc_connected: RwLock::new(HashMap::new()),
             runtime_update_lock: Mutex::new(()),
             cloudflared_manage_lock: Mutex::new(()),
             cloudflared_recovery_checksum: std::sync::RwLock::new(None),

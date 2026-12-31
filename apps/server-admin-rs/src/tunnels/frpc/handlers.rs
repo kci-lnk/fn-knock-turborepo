@@ -29,6 +29,7 @@ pub(super) fn openapi_routes() -> OpenApiRouter<AppState> {
 
 #[utoipa::path(get, path = "/api/admin/frpc/status", tag = "frpc", operation_id = "get_api_admin_frpc_status", responses((status = 200, description = "FRPC status")))]
 pub(super) async fn status(State(state): State<AppState>) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response(
         &state,
         async {
@@ -60,6 +61,7 @@ pub(super) async fn overview(
     State(state): State<AppState>,
     Query(query): Query<LimitQuery>,
 ) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response(
         &state,
         async {
@@ -83,6 +85,7 @@ pub(super) async fn web_status() -> Response {
 
 #[utoipa::path(get, path = "/api/admin/frpc/config", tag = "frpc", operation_id = "get_api_admin_frpc_config", responses((status = 200, description = "FRPC configuration")))]
 pub(super) async fn get_config(State(state): State<AppState>) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response(
         &state,
         async {
@@ -99,6 +102,7 @@ pub(super) async fn save_config(
     State(state): State<AppState>,
     Json(body): Json<ConfigBody>,
 ) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response_empty(
         &state,
         save_config_inner(&state, FRPC_PRIMARY_INSTANCE_ID, body.content).await,
@@ -108,6 +112,7 @@ pub(super) async fn save_config(
 
 #[utoipa::path(post, path = "/api/admin/frpc/start", tag = "frpc", operation_id = "post_api_admin_frpc_start", responses((status = 200, description = "Started primary FRPC instance")))]
 pub(super) async fn start_primary(State(state): State<AppState>) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response(
         &state,
         async {
@@ -121,6 +126,7 @@ pub(super) async fn start_primary(State(state): State<AppState>) -> Response {
 
 #[utoipa::path(post, path = "/api/admin/frpc/stop", tag = "frpc", operation_id = "post_api_admin_frpc_stop", responses((status = 200, description = "Stopped primary FRPC instance")))]
 pub(super) async fn stop_primary(State(state): State<AppState>) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response_empty(
         &state,
         stop_instance_inner(&state, FRPC_PRIMARY_INSTANCE_ID).await,
@@ -133,6 +139,7 @@ pub(super) async fn get_logs(
     State(state): State<AppState>,
     Query(query): Query<LimitQuery>,
 ) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response(
         &state,
         async {
@@ -152,6 +159,7 @@ pub(super) async fn get_logs(
 
 #[utoipa::path(delete, path = "/api/admin/frpc/logs", tag = "frpc", operation_id = "delete_api_admin_frpc_logs", responses((status = 200, description = "Cleared primary FRPC logs")))]
 pub(super) async fn clear_logs(State(state): State<AppState>) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response_empty(
         &state,
         clear_logs_inner(&state, FRPC_PRIMARY_INSTANCE_ID).await,
@@ -164,6 +172,7 @@ pub(super) async fn poll_primary(
     State(state): State<AppState>,
     Query(query): Query<PollQuery>,
 ) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response(
         &state,
         async {
@@ -183,6 +192,7 @@ pub(super) async fn poll_primary(
 
 #[utoipa::path(get, path = "/api/admin/frpc/instances", tag = "frpc", operation_id = "get_api_admin_frpc_instances", responses((status = 200, description = "FRPC instances")))]
 pub(super) async fn get_instances(State(state): State<AppState>) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response(
         &state,
         async { Ok(serde_json::to_value(build_overview(&state).await?)?) }.await,
@@ -201,6 +211,7 @@ pub(super) async fn create_instance(
     State(state): State<AppState>,
     Json(body): Json<InstanceBody>,
 ) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response(
         &state,
         async {
@@ -219,6 +230,7 @@ pub(super) async fn get_instance(
     AxumPath(id): AxumPath<String>,
     Query(query): Query<LimitQuery>,
 ) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response(
         &state,
         async {
@@ -240,6 +252,7 @@ pub(super) async fn update_instance(
     AxumPath(id): AxumPath<String>,
     Json(body): Json<InstanceBody>,
 ) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response(
         &state,
         async {
@@ -257,6 +270,7 @@ pub(super) async fn delete_instance(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response_empty(&state, delete_instance_inner(&state, &id).await).await
 }
 
@@ -265,6 +279,7 @@ pub(super) async fn start_instance(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response(
         &state,
         async {
@@ -281,6 +296,7 @@ pub(super) async fn stop_instance(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response_empty(&state, stop_instance_inner(&state, &id).await).await
 }
 
@@ -289,6 +305,7 @@ pub(super) async fn restart_instance(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response(
         &state,
         async {
@@ -306,6 +323,7 @@ pub(super) async fn get_instance_logs(
     AxumPath(id): AxumPath<String>,
     Query(query): Query<LimitQuery>,
 ) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response(
         &state,
         async {
@@ -323,6 +341,7 @@ pub(super) async fn clear_instance_logs(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response_empty(&state, clear_logs_inner(&state, &id).await).await
 }
 
@@ -332,6 +351,7 @@ pub(super) async fn poll_instance(
     AxumPath(id): AxumPath<String>,
     Query(query): Query<PollQuery>,
 ) -> Response {
+    let _guard = state.tunnel.frpc_config_lock.lock().await;
     frpc_response(
         &state,
         poll_inner(&state, &id, query.cursor.as_deref()).await,

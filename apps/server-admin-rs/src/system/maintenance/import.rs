@@ -1,4 +1,5 @@
 use super::*;
+use crate::frpc::backup as frp;
 
 pub(super) async fn import_backup_archive(
     state: &AppState,
@@ -159,8 +160,17 @@ pub(super) async fn import_backup_archive_buffer(
 
 async fn import_backup_payload(
     state: &AppState,
+    payload: Value,
+    translator: &Translator,
+) -> Result<Value, BackupImportError> {
+    apply_payload(state, payload, translator, false).await
+}
+
+pub(super) async fn apply_payload(
+    state: &AppState,
     mut payload: Value,
     translator: &Translator,
+    boot: bool,
 ) -> Result<Value, BackupImportError> {
     let restored_credentials = import_protected_credentials(
         payload
@@ -192,13 +202,37 @@ async fn import_backup_payload(
                 .is_some_and(should_export_backup_key)
         })
         .collect::<Vec<_>>();
+    let snapshot = restored_credentials.frpc.as_ref();
+    let is_frp = |entry: &Value| entry["key"].as_str().is_some_and(frp::is_instance_key);
+    let legacy = snapshot.is_none() && importable_entries.iter().any(is_frp);
+    let dependencies = if let Some(snapshot) = snapshot {
+        snapshot
+            .normalize(state, &mut importable_entries)
+            .map_err(|_| BackupImportError::bad_request("Invalid FRP backup configuration"))?
+    } else {
+        importable_entries.retain(|entry| !is_frp(entry));
+        frp::Dependencies::default()
+    };
     let imported_keys = importable_entries.len();
-
     // Automatic backup settings describe this installation rather than the
     // imported snapshot. Preserve them inside the same atomic prefix
     // replacement so a restore cannot silently disable the scheduler.
     let _automatic_backup_guard = state.maintenance.automatic_backup_lock.lock().await;
     importable_entries.extend(preserved_automatic_backup_entries(state).await?);
+
+    let _frpc_guard = state.tunnel.frpc_config_lock.lock().await;
+    frp::recover(state)
+        .await
+        .map_err(|e| BackupImportError::internal(e.to_string()))?;
+
+    let staged = match snapshot {
+        Some(s) => Some(
+            frp::stage(state, s)
+                .await
+                .map_err(|e| BackupImportError::internal(e.to_string()))?,
+        ),
+        None => None,
+    };
 
     // Backup replacement clears the complete fn_knock: prefix. Serialize it
     // with Host Mapping config/runtime updates using a lease whose own key is
@@ -234,100 +268,151 @@ async fn import_backup_payload(
         backup_config_from_entries(&previous_entries).unwrap_or_else(|| json!({}));
     let previous_credentials = snapshot_current_credentials(state).await?;
 
-    let cleared_keys = state
-        .storage
-        .store
-        .replace_backup_entries_by_prefix(KNOCK_BACKUP_PREFIX, &importable_entries, SCAN_COUNT)
-        .await
-        .map_err(|error| BackupImportError::internal(error.to_string()))?;
+    let result = async {
+        if let Some(staged) = staged {
+            frp::detach(state)
+                .await
+                .map_err(|e| BackupImportError::internal(e.to_string()))?;
+            frp::install(state, staged, &mut importable_entries)
+                .await
+                .map_err(|e| BackupImportError::internal(e.to_string()))?;
+        } else {
+            importable_entries.extend(previous_entries.iter().filter(|e| is_frp(e)).cloned());
+        }
+        let cleared_keys = state
+            .storage
+            .store
+            .replace_backup_entries_by_prefix(KNOCK_BACKUP_PREFIX, &importable_entries, SCAN_COUNT)
+            .await
+            .map_err(|error| BackupImportError::internal(error.to_string()));
+        let cleared_keys = match cleared_keys {
+            Ok(cleared) => cleared,
+            Err(error) => {
+                // The prefix swap may have succeeded before a typed index rebuild failed.
+                let detail = rollback_backup_import_storage(state, &previous_entries, previous_snapshot_at_ms).await;
+                return Err(BackupImportError::internal(format!("{}{detail}", error.message)));
+            }
+        };
 
-    if let Err(migration_error) = migrate_compiled_ipsets_after_import(state).await {
-        let rollback_detail =
-            rollback_backup_import_storage(state, &previous_entries, previous_snapshot_at_ms).await;
-        let ownership_result = host_mappings_lease.ensure_owned().await;
-        let release_result = host_mappings_lease.release().await;
-        ownership_result.map_err(|error| BackupImportError::internal(error.to_string()))?;
-        release_result.map_err(|error| BackupImportError::internal(error.to_string()))?;
-        return Err(BackupImportError::internal(format!(
-            "compiled IP set migration failed: {migration_error}{rollback_detail}"
-        )));
+        if let Err(migration_error) = migrate_compiled_ipsets_after_import(state).await {
+            let rollback_detail =
+                rollback_backup_import_storage(state, &previous_entries, previous_snapshot_at_ms).await;
+            return Err(BackupImportError::internal(format!(
+                "compiled IP set migration failed: {migration_error}{rollback_detail}"
+            )));
+        }
+
+        if let Err(migration_error) =
+            runtime_config::migrate_and_constrain_config_after_import(state).await
+        {
+            let rollback_detail =
+                rollback_backup_import_storage(state, &previous_entries, previous_snapshot_at_ms).await;
+            return Err(BackupImportError::internal(format!(
+                "backup config migration failed: {migration_error}{rollback_detail}"
+            )));
+        }
+
+        // Terminal sessions are process-local runtime state and must never span a
+        // target metadata restore. Closing them before secret cleanup also ensures
+        // no live actor keeps using credentials that no longer belong to the
+        // restored installation state.
+        state.terminal.shutdown_all().await;
+
+        // Credentials belong to this installation. Clear them only after every
+        // fatal storage step has succeeded, and restore storage if credential
+        // cleanup itself cannot be completed atomically.
+        if let Err(error) = cloudflared::clear_credentials_after_backup_restore(state).await {
+            let rollback_detail =
+                rollback_backup_import_storage(state, &previous_entries, previous_snapshot_at_ms).await;
+            return Err(BackupImportError::internal(format!(
+                "Cloudflared credentials could not be cleared after backup restore: {error}{rollback_detail}"
+            )));
+        }
+
+        if let Err(error) = restore_credential_snapshot(state, &restored_credentials).await {
+            let rollback_detail = rollback_backup_import_with_credentials(
+                state,
+                &previous_entries,
+                previous_snapshot_at_ms,
+                &previous_credentials,
+            )
+            .await;
+            return Err(BackupImportError::internal(format!(
+                "Terminal and WoL credentials could not be restored from backup: {error}{rollback_detail}"
+            )));
+        }
+
+        if let Err(error) = panel_sync::clear_credentials_after_backup_restore(state)
+            .await
+            .and_then(|()| crate::ssl::knock::clear_credentials(state))
+        {
+            let rollback_detail = rollback_backup_import_with_credentials(
+                state,
+                &previous_entries,
+                previous_snapshot_at_ms,
+                &previous_credentials,
+            )
+            .await;
+            return Err(BackupImportError::internal(format!(
+                "Sync credentials could not be cleared after backup restore: {error}{rollback_detail}"
+            )));
+        }
+
+        Ok(cleared_keys)
+    }.await;
+    if snapshot.is_some() {
+        frp::recover(state)
+            .await
+            .map_err(|e| BackupImportError::internal(format!("FRP file recovery failed: {e}")))?;
     }
-
-    if let Err(migration_error) =
-        runtime_config::migrate_and_constrain_config_after_import(state).await
-    {
-        let rollback_detail =
-            rollback_backup_import_storage(state, &previous_entries, previous_snapshot_at_ms).await;
-        let ownership_result = host_mappings_lease.ensure_owned().await;
-        let release_result = host_mappings_lease.release().await;
-        ownership_result.map_err(|error| BackupImportError::internal(error.to_string()))?;
-        release_result.map_err(|error| BackupImportError::internal(error.to_string()))?;
-        return Err(BackupImportError::internal(format!(
-            "backup config migration failed: {migration_error}{rollback_detail}"
-        )));
-    }
-
-    // Terminal sessions are process-local runtime state and must never span a
-    // target metadata restore. Closing them before secret cleanup also ensures
-    // no live actor keeps using credentials that no longer belong to the
-    // restored installation state.
-    state.terminal.shutdown_all().await;
-
-    // Credentials belong to this installation. Clear them only after every
-    // fatal storage step has succeeded, and restore storage if credential
-    // cleanup itself cannot be completed atomically.
-    if let Err(error) = cloudflared::clear_credentials_after_backup_restore(state).await {
-        let rollback_detail =
-            rollback_backup_import_storage(state, &previous_entries, previous_snapshot_at_ms).await;
-        let ownership_result = host_mappings_lease.ensure_owned().await;
-        let release_result = host_mappings_lease.release().await;
-        ownership_result.map_err(|error| BackupImportError::internal(error.to_string()))?;
-        release_result.map_err(|error| BackupImportError::internal(error.to_string()))?;
-        return Err(BackupImportError::internal(format!(
-            "Cloudflared credentials could not be cleared after backup restore: {error}{rollback_detail}"
-        )));
-    }
-
-    if let Err(error) = restore_credential_snapshot(state, &restored_credentials).await {
-        let rollback_detail = rollback_backup_import_with_credentials(
-            state,
-            &previous_entries,
-            previous_snapshot_at_ms,
-            &previous_credentials,
+    let can_resume = snapshot.is_some()
+        && !boot
+        && crate::runtime_profile::get_runtime_capabilities(
+            &crate::runtime_profile::get_runtime_profile(state),
         )
-        .await;
-        let ownership_result = host_mappings_lease.ensure_owned().await;
-        let release_result = host_mappings_lease.release().await;
-        ownership_result.map_err(|error| BackupImportError::internal(error.to_string()))?;
-        release_result.map_err(|error| BackupImportError::internal(error.to_string()))?;
-        return Err(BackupImportError::internal(format!(
-            "Terminal and WoL credentials could not be restored from backup: {error}{rollback_detail}"
-        )));
-    }
-
-    if let Err(error) = panel_sync::clear_credentials_after_backup_restore(state)
-        .await
-        .and_then(|()| crate::ssl::knock::clear_credentials(state))
-    {
-        let rollback_detail = rollback_backup_import_with_credentials(
-            state,
-            &previous_entries,
-            previous_snapshot_at_ms,
-            &previous_credentials,
-        )
-        .await;
-        let ownership_result = host_mappings_lease.ensure_owned().await;
-        let release_result = host_mappings_lease.release().await;
-        ownership_result.map_err(|error| BackupImportError::internal(error.to_string()))?;
-        release_result.map_err(|error| BackupImportError::internal(error.to_string()))?;
-        return Err(BackupImportError::internal(format!(
-            "Sync credentials could not be cleared after backup restore: {error}{rollback_detail}"
-        )));
-    }
-
+        .frpc_available;
+    let cleared_keys = match result {
+        Ok(count) => count,
+        Err(error) => {
+            if can_resume && let Err(e) = frp::resume(state).await {
+                tracing::warn!(error = %e, "could not resume previous FRP instances after rollback");
+            }
+            host_mappings_lease
+                .release()
+                .await
+                .map_err(|e| BackupImportError::internal(e.to_string()))?;
+            return Err(error);
+        }
+    };
     drop(ssl_guard);
-    let (mut warnings, synced_steps) =
-        sync_runtime_after_import(state, translator, &previous_config).await;
+    let (mut warnings, mut synced_steps) = if boot {
+        (Vec::new(), Vec::new())
+    } else {
+        sync_runtime_after_import(state, translator, &previous_config).await
+    };
+    let mut frp_warnings = Vec::new();
+    if legacy {
+        frp_warnings.push("legacy");
+        warnings.insert(0, maintenance_backup_text(translator, "frpMissing"));
+    }
+    if snapshot.is_some() {
+        // The database is already committed. A launch failure must not signal
+        // a failed import and prompt the user to overwrite it a second time.
+        if can_resume && let Err(error) = frp::resume(state).await {
+            tracing::warn!(%error, "could not resume restored FRP instances");
+            warnings.push(maintenance_backup_text(translator, "frpResumeFailed"));
+        } else {
+            synced_steps.push("FRP".to_string());
+        }
+        if dependencies.external {
+            frp_warnings.push("external");
+            warnings.insert(0, maintenance_backup_text(translator, "frpExternal"));
+        }
+        if dependencies.component && crate::system_assets::ensure_restored_frp(state) {
+            frp_warnings.push("component");
+            warnings.insert(0, maintenance_backup_text(translator, "frpInstalling"));
+        }
+    }
     let ownership_result = host_mappings_lease.ensure_owned().await;
     let release_result = host_mappings_lease.release().await;
     let transaction_label = maintenance_backup_text(translator, "syncSteps.transactionFinalize");
@@ -337,12 +422,16 @@ async fn import_backup_payload(
     if let Err(error) = release_result {
         warnings.push(format!("{transaction_label}: {error}"));
     }
-    Ok(json!({
+    let mut result = json!({
         "cleared_keys": cleared_keys,
         "imported_keys": imported_keys,
         "warnings": warnings,
         "synced_steps": synced_steps
-    }))
+    });
+    if boot && !frp_warnings.is_empty() {
+        result["frp_warnings"] = json!(frp_warnings.join(","));
+    }
+    Ok(result)
 }
 
 pub(super) fn backup_config_from_entries(entries: &[Value]) -> Option<Value> {
@@ -569,9 +658,8 @@ pub(super) fn normalize_backup_payload(mut payload: Value) -> Result<Value, Back
         .map(str::to_string)
         .ok_or_else(|| BackupImportError::bad_request("Backup exported_at is missing"))?;
     let protected_credentials = payload
-        .as_object()
-        .and_then(|object| object.get("protected_credentials"))
-        .cloned();
+        .as_object_mut()
+        .and_then(|object| object.remove("protected_credentials"));
     let mut entries = payload
         .as_object_mut()
         .and_then(|object| object.remove("entries"))
@@ -602,8 +690,8 @@ pub(super) fn normalize_backup_payload(mut payload: Value) -> Result<Value, Back
         "prefix": KNOCK_BACKUP_PREFIX,
         "exported_at": exported_at,
         "entry_count": entries.len(),
-        "entries": entries
     });
+    normalized["entries"] = Value::Array(entries);
     if let Some(protected_credentials) = protected_credentials {
         normalized["protected_credentials"] = protected_credentials;
     }

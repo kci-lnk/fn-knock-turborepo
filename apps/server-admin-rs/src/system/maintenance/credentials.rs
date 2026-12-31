@@ -22,14 +22,28 @@ const CREDENTIAL_KDF_P: u32 = 1;
 #[serde(rename_all = "camelCase")]
 pub(super) struct CredentialBackupPayload {
     version: u8,
+    #[serde(
+        default,
+        deserialize_with = "present_frpc",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) frpc: Option<crate::frpc::backup::Snapshot>,
     terminal: terminal::TerminalCredentialBackup,
     wol: wol::WolCredentialBackup,
+}
+
+// Only absent fields are legacy. An explicitly null snapshot is corrupt.
+fn present_frpc<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<crate::frpc::backup::Snapshot>, D::Error> {
+    crate::frpc::backup::Snapshot::deserialize(d).map(Some)
 }
 
 impl Default for CredentialBackupPayload {
     fn default() -> Self {
         Self {
             version: PROTECTED_CREDENTIALS_VERSION,
+            frpc: None,
             terminal: terminal::TerminalCredentialBackup::default(),
             wol: wol::WolCredentialBackup::default(),
         }
@@ -48,7 +62,10 @@ struct ProtectedCredentialEnvelope {
     ciphertext: String,
 }
 
-pub(super) async fn export_protected_credentials(state: &AppState) -> anyhow::Result<Value> {
+pub(super) async fn export_protected_credentials(
+    state: &AppState,
+    entries: &mut Vec<Value>,
+) -> anyhow::Result<Value> {
     let terminal = terminal::export_credentials_for_backup(state)
         .await
         .map_err(anyhow::Error::msg)?;
@@ -60,6 +77,7 @@ pub(super) async fn export_protected_credentials(state: &AppState) -> anyhow::Re
     };
     protect_credentials(&CredentialBackupPayload {
         version: PROTECTED_CREDENTIALS_VERSION,
+        frpc: crate::frpc::backup::export(state, entries).await?,
         terminal,
         wol,
     })
@@ -89,6 +107,7 @@ pub(super) async fn snapshot_current_credentials(
     };
     Ok(CredentialBackupPayload {
         version: PROTECTED_CREDENTIALS_VERSION,
+        frpc: None,
         terminal,
         wol,
     })
@@ -108,7 +127,8 @@ pub(super) async fn restore_credential_snapshot(
 
 fn protect_credentials(payload: &CredentialBackupPayload) -> Result<Value, String> {
     let plaintext = serde_json::to_vec(payload).map_err(|error| error.to_string())?;
-    if plaintext.len() > MAX_PROTECTED_CREDENTIALS_BYTES {
+    // Leave room for the authentication tag checked by the import size limit.
+    if plaintext.len() > MAX_PROTECTED_CREDENTIALS_BYTES - 16 {
         return Err("backup credentials are too large".to_string());
     }
     let salt = random_bytes::<16>();
@@ -154,6 +174,12 @@ fn unprotect_credentials(value: Value) -> Result<CredentialBackupPayload, String
     {
         return Err("backup credential KDF parameters are unsupported".to_string());
     }
+    if envelope.salt.len() != 24
+        || envelope.nonce.len() != 16
+        || envelope.ciphertext.len() > MAX_PROTECTED_CREDENTIALS_BYTES.div_ceil(3) * 4
+    {
+        return Err("backup credential envelope has invalid dimensions".to_string());
+    }
     let salt = STANDARD
         .decode(envelope.salt)
         .map_err(|_| "backup credential salt is invalid".to_string())?;
@@ -182,7 +208,8 @@ fn unprotect_credentials(value: Value) -> Result<CredentialBackupPayload, String
             },
         )
         .map_err(|_| "backup credentials cannot be decrypted".to_string())?;
-    if plaintext.len() > MAX_PROTECTED_CREDENTIALS_BYTES {
+    // Leave room for the authentication tag checked by the import size limit.
+    if plaintext.len() > MAX_PROTECTED_CREDENTIALS_BYTES - 16 {
         return Err("backup credential payload is too large".to_string());
     }
     let payload: CredentialBackupPayload = serde_json::from_slice(&plaintext)
@@ -207,9 +234,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_absent_frpc_is_legacy() {
+        let mut value = serde_json::to_value(CredentialBackupPayload::default()).unwrap();
+        assert!(serde_json::from_value::<CredentialBackupPayload>(value.clone()).is_ok());
+        value["frpc"] = Value::Null;
+        assert!(serde_json::from_value::<CredentialBackupPayload>(value).is_err());
+    }
+
+    #[test]
     fn protected_credentials_are_authenticated_and_do_not_expose_plaintext() {
         let payload = CredentialBackupPayload {
             version: PROTECTED_CREDENTIALS_VERSION,
+            frpc: None,
             terminal: serde_json::from_value(serde_json::json!({
                 "credentials": [{
                     "targetId": "00000000-0000-4000-8000-000000000001",

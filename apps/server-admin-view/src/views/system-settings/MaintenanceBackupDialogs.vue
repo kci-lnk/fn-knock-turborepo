@@ -24,6 +24,8 @@ const {
   handleFnosFileSelect,
   hasSelectedBackup,
   importBackup,
+  importWarnings,
+  acknowledgeImport,
   isAutomaticBackupPickerOpen,
   isBackupPickerOpen,
   isImportDialogOpen,
@@ -108,6 +110,27 @@ const {
             : t("admin.maintenanceSettings.confirmImport")
         }}
       </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
+
+<Dialog
+  :open="importWarnings.length > 0"
+  @update:open="!$event && acknowledgeImport()"
+>
+  <DialogContent class="sm:max-w-lg">
+    <DialogHeader>
+      <DialogTitle>{{ t("admin.maintenanceSettings.backupImported") }}</DialogTitle>
+      <DialogDescription as-child>
+        <ul class="max-h-72 list-disc space-y-2 overflow-auto pl-5 text-left">
+          <li v-for="(message, index) in importWarnings" :key="index" class="break-words">
+            {{ message }}
+          </li>
+        </ul>
+      </DialogDescription>
+    </DialogHeader>
+    <DialogFooter>
+      <Button @click="acknowledgeImport">{{ t("common.confirm") }}</Button>
     </DialogFooter>
   </DialogContent>
 </Dialog>

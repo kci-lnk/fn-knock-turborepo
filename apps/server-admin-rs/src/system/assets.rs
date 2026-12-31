@@ -171,3 +171,20 @@ pub fn start_system_clock_tasks(state: AppState) {
 
 #[cfg(test)]
 mod tests;
+
+/// Return true if this restore needs an asynchronous component installation.
+pub(crate) fn ensure_restored_frp(state: &AppState) -> bool {
+    let platform = downloads::detect_frp_platform();
+    if crate::frp_utils::frp_binary_path(&state.settings.data_dir, platform, "frpc")
+        .is_none_or(|p| p.is_file())
+    {
+        return false;
+    }
+    if downloads::start_download("frp") {
+        state.spawn_background(
+            "frp-restore-download",
+            downloads::download_frp(state.clone()),
+        );
+    }
+    true
+}

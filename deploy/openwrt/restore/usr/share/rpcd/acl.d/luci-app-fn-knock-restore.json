@@ -1,0 +1,19 @@
+{
+  "luci-app-fn-knock-restore": {
+    "description": "Install fn-knock and restore a trusted configuration",
+    "read": {
+      "ubus": { "file": ["exec"] },
+      "file": { "/usr/libexec/fn-knock-restore status": ["exec"] }
+    },
+    "write": {
+      "cgi-io": ["upload"],
+      "ubus": { "file": ["exec"] },
+      "file": {
+        "/tmp/fn-knock-restore/upload.knock": ["write"],
+        "/usr/libexec/fn-knock-restore prepare": ["exec"],
+        "/usr/libexec/fn-knock-restore start *": ["exec"],
+        "/usr/libexec/fn-knock-restore cancel *": ["exec"]
+      }
+    }
+  }
+}

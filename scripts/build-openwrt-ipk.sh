@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "${ROOT_DIR}/scripts/version.sh"
+source "${ROOT_DIR}/scripts/build-openwrt-restore.sh"
 cd "${ROOT_DIR}"
 
 APP_NAME="${FN_KNOCK_OPENWRT_PACKAGE_NAME:-fn-knock}"
@@ -1469,6 +1470,10 @@ main() {
     build_packages_for_arch "${item}" "${version}" "${package_formats[@]}"
   done
 
+  # The restore manifest targets the official release filenames and service.
+  if [ "${APP_NAME}" = fn-knock ]; then
+    build_restore_packages "${version}" "${package_formats[@]}"
+  fi
   build_istore_meta_packages "${version}" "${package_formats[@]}"
 
   log "OpenWrt package build completed (${package_formats[*]})"

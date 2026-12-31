@@ -267,16 +267,24 @@ impl TunnelSupervisorRegistry {
     }
 
     pub async fn remove(&self, key: &str) -> Result<(), String> {
-        let handle = self
-            .entries
-            .lock()
-            .await
-            .get(key)
-            .map(|entry| entry.handle.clone());
-        let Some(handle) = handle else {
+        self.remove_actor(key, false).await
+    }
+
+    // A restore can be interrupted before the database swap. Do not persist
+    // a user stop when only suspending the old configuration for replacement.
+    pub(crate) async fn remove_for_restore(&self, key: &str) -> Result<(), String> {
+        self.remove_actor(key, true).await
+    }
+
+    async fn remove_actor(&self, key: &str, preserve_intent: bool) -> Result<(), String> {
+        let Some(handle) = self.get(key).await else {
             return Ok(());
         };
-        handle.stop().await?;
+        if preserve_intent && handle.snapshot().desired_running {
+            handle.pause_for_restart().await?;
+        } else {
+            handle.stop().await?;
+        }
         let entry = self.entries.lock().await.remove(key);
         if let Some(entry) = entry {
             entry.shutdown.cancel();

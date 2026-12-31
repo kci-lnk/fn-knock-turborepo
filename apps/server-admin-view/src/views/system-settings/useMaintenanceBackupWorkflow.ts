@@ -21,7 +21,6 @@ import {
 import type {
   BackupDirectoryFilesPayload,
   AutomaticBackupFilesPayload,
-  FnKnockBackupImportResult,
   SharedDataFileEntry,
 } from "@/types";
 import { useConfigStore } from "@/store/config";
@@ -324,20 +323,10 @@ export const useMaintenanceBackupWorkflow = () => {
     isImportDialogOpen.value = true;
   };
 
-  const buildImportDescription = (result: FnKnockBackupImportResult) => {
-    if (result.warnings.length === 0) {
-      return t("admin.maintenanceSettings.importSuccessDescription", {
-        keys: result.imported_keys,
-        steps: result.synced_steps.length,
-      });
-    }
-    const preview = result.warnings.slice(0, 2).join("；");
-    return result.warnings.length > 2
-      ? t("admin.maintenanceSettings.importWarningsWithMore", {
-          preview,
-          count: result.warnings.length - 2,
-        })
-      : preview;
+  const importWarnings = ref<string[]>([]);
+  const acknowledgeImport = () => {
+    importWarnings.value = [];
+    window.location.reload();
   };
 
   const readFileAsBase64 = (file: File): Promise<string> =>
@@ -392,10 +381,15 @@ export const useMaintenanceBackupWorkflow = () => {
           isImportDialogOpen.value = false;
           resetSelectedBackup();
           await configStore.loadConfig();
-          const notify =
-            result.warnings.length > 0 ? toast.info : toast.success;
-          notify(t("admin.maintenanceSettings.backupImported"), {
-            description: buildImportDescription(result),
+          if (result.warnings.length) {
+            importWarnings.value = result.warnings;
+            return;
+          }
+          toast.success(t("admin.maintenanceSettings.backupImported"), {
+            description: t("admin.maintenanceSettings.importSuccessDescription", {
+              keys: result.imported_keys,
+              steps: result.synced_steps.length,
+            }),
           });
           if (typeof window !== "undefined") {
             window.setTimeout(() => window.location.reload(), 1200);
@@ -424,6 +418,8 @@ export const useMaintenanceBackupWorkflow = () => {
     hasAutomaticBackups,
     hasMultipleBackupSources,
     importBackup,
+    importWarnings,
+    acknowledgeImport,
     isBackupPickerOpen,
     isAutomaticBackupPickerOpen,
     isBusy,

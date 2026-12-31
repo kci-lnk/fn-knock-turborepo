@@ -292,11 +292,34 @@ test("verifies GitHub-only Lite FPKs without indexing them in COS", async (conte
   );
   assert.match(plan.latestCore.packages.fpk.arm64.file_name, /^fn-knock-\d/);
 
+  const helpers = [
+    `luci-app-fn-knock-restore_${VERSION}-1_all.ipk`,
+    `luci-app-fn-knock-restore-${VERSION}-r1.apk`,
+  ];
+  for (const name of helpers) {
+    const body = Buffer.from(`fixture:${name}\n`);
+    await writeFile(join(fixture.assetsDir, name), body);
+    manifest.artifacts.push({
+      name, platform: "openwrt-restore", architecture: "all",
+      size: body.length, sha256: sha256(body),
+    });
+  }
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const restored = await buildFixturePlan(fixture);
+  const { packages } = restored.latestCore;
+  assert.equal(restored.manifest.artifacts.length, 28);
+  assert.equal(packages["openwrt-restore"].ipk.file_name, helpers[0]);
+  assert.equal(packages["openwrt-restore"].apk.file_name, helpers[1]);
+  assert.match(packages.ipk.all.file_name, /^app-meta-/);
+  assert.match(packages.apk.all.file_name, /^app-meta-/);
+  manifest.artifacts.splice(-2);
+  for (const name of helpers) await rm(join(fixture.assetsDir, name));
+
   const missingLite = manifest.artifacts.pop();
   await writeFile(manifestPath, JSON.stringify(manifest));
   await assert.rejects(
     buildFixturePlan(fixture),
-    /expected 24- or 26-file release/,
+    /expected 24-, 26- or 28-file release/,
   );
   manifest.artifacts.push(missingLite);
   await writeFile(manifestPath, JSON.stringify(manifest));

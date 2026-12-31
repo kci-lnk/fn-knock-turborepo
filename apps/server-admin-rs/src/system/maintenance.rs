@@ -216,6 +216,7 @@ mod directory;
 mod export;
 mod i18n;
 mod import;
+pub(crate) mod openwrt;
 mod paths;
 mod routes;
 mod sync;

@@ -69,6 +69,8 @@ for name in \
   "fn-knock_${VERSION}-r1_arm_cortex-a5_vfpv4.apk" \
   "fn-knock_${VERSION}-1_x86_64.ipk" \
   "fn-knock_${VERSION}-r1_x86_64.apk" \
+  "luci-app-fn-knock-restore_${VERSION}-1_all.ipk" \
+  "luci-app-fn-knock-restore-${VERSION}-r1.apk" \
   "app-meta-fn-knock_${VERSION}-r1_all.ipk" \
   "app-meta-fn-knock-${VERSION}-r1.apk" \
   "fn-knock-synology-x86_64-${VERSION}-0017.spk" \
@@ -113,7 +115,7 @@ jq -e \
     .channel == "stable" and
     .prerelease == false and
     .control_api_version == $control_api_version and
-    (.artifacts | length) == 26 and
+    (.artifacts | length) == 28 and
     ([.artifacts[] | select(.platform == "fnos" and .variant == "lite")] | length) == 2 and
     ([.artifacts[] | select(.platform == "netbsd") | .architecture] == ["amd64"]) and
     ([.artifacts[].name | endswith(".sha256") or endswith(".json")] | any | not) and
@@ -128,8 +130,8 @@ jq -e \
     .docker.platforms == ["linux/amd64", "linux/arm64", "linux/arm/v7"]
   ' \
   "${ASSETS_DIR}/release-manifest.json" >/dev/null
-[ "$(wc -l < "${ASSETS_DIR}/SHA256SUMS" | tr -d ' ')" = "27" ] || \
-  fail "SHA256SUMS does not cover 26 public deliverables and release-manifest.json"
+[ "$(wc -l < "${ASSETS_DIR}/SHA256SUMS" | tr -d ' ')" = "29" ] || \
+  fail "SHA256SUMS does not cover 28 public deliverables and release-manifest.json"
 if find "${ASSETS_DIR}" -maxdepth 1 -type f \
   \( -name '*.sha256' -o \( -name '*.json' ! -name 'release-manifest.json' \) \) |
     grep -q .
@@ -149,12 +151,13 @@ FN_KNOCK_WINDOWS_METADATA_DIR="${WINDOWS_METADATA_DIR}" \
   node "${ROOT_DIR}/scripts/fn-knock-cos-publish.mjs" plan >/dev/null
 jq -e \
   '
-    (.version_objects | length) == 27 and
+    (.version_objects | length) == 29 and
     (.mutable_objects | length) == 9
   ' \
   "${COS_OUTPUT_DIR}/publish-plan.json" >/dev/null
 jq -e \
   '
+    (.packages["openwrt-restore"] | keys | sort) == ["apk","ipk"] and
     (.packages.ipk | keys | sort) == ["aarch64_cortex-a53", "aarch64_generic", "all", "arm_cortex-a5_vfpv4", "arm_cortex-a7_neon-vfpv4", "x86_64"] and
     (.packages.apk | keys | sort) == ["aarch64_cortex-a53", "aarch64_generic", "all", "arm_cortex-a5_vfpv4", "arm_cortex-a7_neon-vfpv4", "x86_64"]
     and (.packages.macos | keys | sort) == ["amd64", "arm64"]
@@ -164,6 +167,6 @@ jq -e \
 run_finalize >/dev/null
 
 printf 'unexpected\n' > "${ASSETS_DIR}/unexpected.bin"
-expect_failure "exactly 26 deliverables" run_finalize
+expect_failure "exactly 28 deliverables" run_finalize
 
 printf '[test-release-finalize] all inventory tests passed\n'

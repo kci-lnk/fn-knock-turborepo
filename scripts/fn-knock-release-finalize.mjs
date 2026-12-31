@@ -58,6 +58,8 @@ function classify(name) {
     return { platform: "synology", architecture: synologyMatch[1] };
   if (name.includes("windows-x86_64"))
     return { platform: "windows", architecture: "x86_64" };
+  if (name.startsWith("luci-app-fn-knock-restore"))
+    return { platform: "openwrt-restore", architecture: "all" };
   if (name.startsWith("app-meta-"))
     return { platform: "openwrt", architecture: "all" };
   const openwrtMatch = name.match(
@@ -130,9 +132,9 @@ async function main() {
   );
   const excludedFiles = inventory.filter(isPerArtifactMetadata);
   const files = inventory.filter((name) => !isPerArtifactMetadata(name));
-  if (files.length !== 26) {
+  if (files.length !== 28) {
     fail(
-      `public release inventory must contain exactly 26 deliverables before metadata; found ${files.length}`,
+      `public release inventory must contain exactly 28 deliverables before metadata; found ${files.length}`,
     );
   }
   requireNames(files, [
@@ -147,6 +149,8 @@ async function main() {
     `fn-knock-macos-${version}-amd64.tar.gz`,
     `fn-knock-macos-${version}-arm64.tar.gz`,
     `fn-knock-${version}-windows-x86_64-unsigned-setup.exe`,
+    `luci-app-fn-knock-restore_${version}-1_all.ipk`,
+    `luci-app-fn-knock-restore-${version}-r1.apk`,
     `app-meta-fn-knock_${version}-r1_all.ipk`,
     `app-meta-fn-knock-${version}-r1.apk`,
   ]);

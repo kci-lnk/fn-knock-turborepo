@@ -1054,7 +1054,8 @@ export const zhHantAdmin = {
     importWarning: "導入會覆蓋目前配置，並在完成後自動刷新頁面。",
     exportBackup: "導出備份",
     exportHintBefore: "生成",
-    exportHintAfter: "歸檔，建議在調整配置前保留一份。",
+    exportHintAfter:
+      "封存檔可能包含 FRP Token 等敏感憑證，請妥善保管。",
     exporting: "導出中...",
     exportToFnos: "導出到飛牛",
     exportToLocal: "導出到本機",
@@ -1092,7 +1093,8 @@ export const zhHantAdmin = {
       "先導出一份備份到共享目錄，或將已有 .knock 文件放入應用數據->fn-knock 的 backup 文件夾。",
     pickerConfirmText: "使用這個備份",
     confirmImportTitle: "確認導入",
-    confirmImportDescription: "這會先清空目前配置，再用所選備份文件覆蓋恢復。",
+    confirmImportDescription:
+      "請僅匯入可信的備份。這會覆寫目前設定並自動啟動備份中已啟用的 FRP 通道。",
     importingNow: "正在導入...",
     confirmImport: "確認導入",
     dangerZoneTitle: "清理",

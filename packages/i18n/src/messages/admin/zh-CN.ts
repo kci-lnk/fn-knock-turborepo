@@ -1117,7 +1117,8 @@ export const zhCNAdmin = {
     importWarning: "导入会覆盖当前配置，并在完成后自动刷新页面。",
     exportBackup: "导出备份",
     exportHintBefore: "生成",
-    exportHintAfter: "归档，建议在调整配置前保留一份。",
+    exportHintAfter:
+      "归档，可能包含 FRP Token 等敏感凭据，请妥善保管。",
     exporting: "导出中...",
     exportToFnos: "导出到飞牛",
     exportToLocal: "导出到本机",
@@ -1155,7 +1156,8 @@ export const zhCNAdmin = {
       "先导出一份备份到共享目录，或将已有 .knock 文件放入应用数据->fn-knock 的 backup 文件夹。",
     pickerConfirmText: "使用这个备份",
     confirmImportTitle: "确认导入",
-    confirmImportDescription: "这会先清空当前配置，再用所选备份文件覆盖恢复。",
+    confirmImportDescription:
+      "仅导入可信备份。导入会覆盖当前配置，并自动启动备份中已启用的 FRP 隧道。",
     importingNow: "正在导入...",
     confirmImport: "确认导入",
     dangerZoneTitle: "清理",

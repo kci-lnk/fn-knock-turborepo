@@ -1261,6 +1261,10 @@
       "unknownTotp": "未知 TOTP"
     },
     "maintenanceBackup": {
+      "frpMissing": "旧备份不含 FRP 配置，已保留本机配置。请从原设备重新导出或手动填写。",
+      "frpExternal": "FRP 引用的外部证书、密钥或配置文件未包含在备份中，请单独迁移。",
+      "frpResumeFailed": "FRP 配置已导入，但未能恢复运行状态。请在内网穿透页面检查实例。",
+      "frpInstalling": "FRP 配置已恢复，正在补装组件。请在内网穿透页面检查连接状态。",
       "commandMissing": "系统环境缺少 {command} 命令",
       "commandFailed": "执行 {command} 命令失败",
       "commandCheckFailed": "检测 {command} 命令失败",
@@ -4556,6 +4560,10 @@
       "unknownTotp": "未知 TOTP"
     },
     "maintenanceBackup": {
+      "frpMissing": "舊備份不含 FRP 設定，已保留本機設定。請從原裝置重新匯出或手動填寫。",
+      "frpExternal": "FRP 參照的外部憑證、金鑰或設定檔未包含在備份中，請另行移轉。",
+      "frpResumeFailed": "FRP 設定已匯入，但未能還原執行狀態。請檢查各執行個體。",
+      "frpInstalling": "FRP 設定已還原，正在安裝元件。請檢查連線狀態。",
       "commandMissing": "系統環境缺少 {command} 命令",
       "commandFailed": "執行 {command} 命令失敗",
       "commandCheckFailed": "檢測 {command} 命令失敗",
@@ -7851,6 +7859,10 @@
       "unknownTotp": "Unknown TOTP"
     },
     "maintenanceBackup": {
+      "frpMissing": "This backup has no FRP files. Local settings were kept. Export again from the original device or enter the settings manually.",
+      "frpExternal": "Move external certificates, keys and configuration files referenced by FRP separately. They are not included in this backup.",
+      "frpResumeFailed": "FRP settings were imported, but startup failed. Check the instances on the tunnel page.",
+      "frpInstalling": "FRP settings restored. Installing the component. Check the tunnel page for connection status.",
       "commandMissing": "System command is missing: {command}",
       "commandFailed": "Failed to run command: {command}",
       "commandCheckFailed": "Failed to check command: {command}",
@@ -11146,6 +11158,10 @@
       "unknownTotp": "알 수 없는 TOTP"
     },
     "maintenanceBackup": {
+      "frpMissing": "백업에 FRP 파일이 없어 로컬 설정을 유지했습니다. 원래 장치에서 다시 내보내거나 직접 입력하세요.",
+      "frpExternal": "FRP가 참조하는 외부 인증서, 키 또는 구성 파일은 백업에 포함되지 않습니다. 별도로 옮기세요.",
+      "frpResumeFailed": "FRP 설정을 가져왔지만 실행 상태를 복원할 수 없습니다. 터널 페이지에서 인스턴스를 확인하세요.",
+      "frpInstalling": "FRP 설정을 복원했습니다. 구성 요소를 설치하는 중입니다. 터널 연결 상태를 확인하세요.",
       "commandMissing": "시스템 명령이 누락되었습니다: {command}",
       "commandFailed": "명령 실행 실패: {command}",
       "commandCheckFailed": "명령 확인 실패: {command}",
@@ -14441,6 +14457,10 @@
       "unknownTotp": "不明な TOTP"
     },
     "maintenanceBackup": {
+      "frpMissing": "バックアップに FRP ファイルがないため、既存の設定を維持しました。元の端末で再度エクスポートするか、手動で入力してください。",
+      "frpExternal": "FRP が参照する外部証明書、鍵、設定ファイルはバックアップに含まれません。別途移行してください。",
+      "frpResumeFailed": "FRP 設定をインポートしましたが、起動状態を復元できませんでした。トンネル画面で確認してください。",
+      "frpInstalling": "FRP 設定を復元しました。コンポーネントのインストール中です。トンネルの接続を確認してください。",
       "commandMissing": "システム環境に {command} コマンドがありません",
       "commandFailed": "{command} コマンドの実行に失敗しました",
       "commandCheckFailed": "{command} コマンドの確認に失敗しました",

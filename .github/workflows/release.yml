@@ -682,6 +682,11 @@ jobs:
             tar -xzf "${archive}"
           done
 
+      - name: Test the OpenWrt restore assistant
+        run: |
+          node --test scripts/tests/openwrt-restore-luci.test.mjs
+          bash scripts/tests/test-openwrt-restore.sh
+
       - name: Assemble Linux, Synology, and OpenWrt release assets
         run: bash ./scripts/fn-knock-assemble-release.sh --without-fpk
 

@@ -99,17 +99,30 @@ pub(super) async fn verify_frpc_config(
         return Err(frpc_validation("FRP is not initialized"));
     };
     fs::create_dir_all(&meta.work_dir).await?;
-    let temp = PathBuf::from(&meta.work_dir).join(format!("frpc.verify.{}.toml", Uuid::new_v4()));
-    fs::write(&temp, content).await?;
-    let output = Command::new(&bin)
+    // Verification also runs automatically after restore. Keep tokens private
+    // and unlink the file on cancellation as well as normal completion.
+    let (file, temp) = tempfile::Builder::new()
+        .prefix("frpc.verify.")
+        .suffix(".toml")
+        .tempfile_in(&meta.work_dir)?
+        .into_parts();
+    {
+        use tokio::io::AsyncWriteExt;
+        let mut file = fs::File::from_std(file);
+        file.write_all(content.as_bytes()).await?;
+        file.flush().await?;
+    }
+    let output = Command::new(fs::canonicalize(&bin).await?)
+        .current_dir(&meta.work_dir)
+        .kill_on_drop(true)
         .arg("verify")
         .arg("-c")
-        .arg(&temp)
+        .arg(fs::canonicalize(&temp).await?)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
         .await;
-    let _ = fs::remove_file(&temp).await;
+    drop(temp);
     let output = output
         .map_err(|error| frpc_validation(format!("Failed to verify frpc config: {error}")))?;
     if output.status.success() {

@@ -1217,7 +1217,7 @@ export const jaJPAdmin = {
     exportBackup: "バックアップのエクスポート",
     exportHintBefore: "",
     exportHintAfter:
-      "形式のアーカイブを生成します。設定を変更する前にバックアップを保存してください。",
+      "ファイルに FRP トークンなどの認証情報が含まれる場合があります。安全に保管してください。",
     exporting: "エクスポート中...",
     exportToFnos: "FNOS にエクスポート",
     exportToLocal: "このデバイスにエクスポート",
@@ -1262,7 +1262,7 @@ export const jaJPAdmin = {
     pickerConfirmText: "このバックアップを使用",
     confirmImportTitle: "インポートの確認",
     confirmImportDescription:
-      "現在の設定を消去してから、選択したバックアップファイルの内容を復元します。",
+      "信頼できるバックアップのみを使用してください。現在の設定を上書きし、バックアップ時に有効だった FRP トンネルを自動的に起動します。",
     importingNow: "インポート中...",
     confirmImport: "インポート",
     dangerZoneTitle: "クリーンアップ",

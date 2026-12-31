@@ -1,0 +1,8 @@
+#!/bin/sh /etc/rc.common
+# On-demand only. procd keeps the job alive while postinst reloads LuCI.
+USE_PROCD=1
+start_service() {
+    procd_open_instance
+    procd_set_param command /usr/libexec/fn-knock-restore worker
+    procd_close_instance
+}

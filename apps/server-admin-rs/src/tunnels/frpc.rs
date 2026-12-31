@@ -149,6 +149,7 @@ struct PollQuery {
     cursor: Option<String>,
 }
 
+pub(crate) mod backup;
 mod binary;
 mod errors;
 mod handlers;
@@ -181,6 +182,7 @@ pub(crate) fn frpc_openapi_routes() -> OpenApiRouter<AppState> {
 pub fn start_frpc_tasks(state: AppState) {
     let task_state = state.clone();
     state.spawn_background("frpc-restore", async move {
+        let _guard = task_state.tunnel.frpc_config_lock.lock().await;
         if let Err(error) = restore_on_boot(&task_state).await {
             tracing::warn!(%error, "failed to restore frpc runtime on boot");
         }

@@ -1921,3 +1921,363 @@ async fn backup_restore_round_trips_firewall_port_ranges() {
         json!([{ "start": 50000, "end": 51000 }])
     );
 }
+
+async fn seed_frp(state: &AppState, id: &str, enabled: bool) -> std::path::PathBuf {
+    let dir = if id == "primary" {
+        state.settings.data_dir.join("frp")
+    } else {
+        state.settings.data_dir.join("frp/instances").join(id)
+    };
+    fs::create_dir_all(&dir).await.unwrap();
+    let path = dir.join("frpc.toml");
+    let content = format!(
+        "serverAddr = 'example.invalid'\n[auth]\ntoken = 'private-{id}'\n[[proxies]]\nname = 'test'\nremotePort = 7010\n"
+    );
+    fs::write(&path, content).await.unwrap();
+    let store = &state.storage.store;
+    let prefix = format!("fn_knock:frpc:v2:instance:{id}");
+    let meta = json!({
+        "id":id, "isPrimary":id=="primary", "name":id, "configPath":path,
+        "workDir":dir, "sortOrder":1, "createdAt":"", "updatedAt":""
+    });
+    store
+        .set_json_value(&format!("{prefix}:meta"), &meta)
+        .await
+        .unwrap();
+    store
+        .set_json_value(
+            &format!("{prefix}:runtime"),
+            &json!({"desiredRunning":enabled,"pid":1234}),
+        )
+        .await
+        .unwrap();
+    store
+        .set_string_value("fn_knock:frpc:v2:instance_ids", r#"["primary","office-2"]"#)
+        .await
+        .unwrap();
+    path
+}
+
+#[tokio::test]
+async fn frp_backup_round_trip_rebases_paths_and_preserves_only_intent() {
+    let (_source, src) = maintenance_test_state().await;
+    let primary = seed_frp(&src, "primary", false).await;
+    let other = seed_frp(&src, "office-2", true).await;
+    let archive = export_backup_archive(&src).await.unwrap();
+    let payload = parse_backup_payload_from_archive_native(&archive.buffer.into_bytes()).unwrap();
+    assert!(!payload.to_string().contains("private-office-2"));
+    assert!(!payload.to_string().contains(":runtime"));
+    let (_target, dst) = maintenance_test_state().await;
+    let executable = crate::frp_utils::frp_binary_path(
+        &dst.settings.data_dir,
+        crate::frp_utils::detect_frp_platform(),
+        "frpc",
+    );
+    if let Some(bin) = executable {
+        fs::create_dir_all(bin.parent().unwrap()).await.unwrap();
+        fs::write(bin, b"test stub").await.unwrap();
+    }
+    // Boot mode commits intent before creating supervisors.
+    import::apply_payload(&dst, payload.clone(), &Translator::new("en"), true)
+        .await
+        .unwrap();
+    for (id, path, enabled) in [("primary", primary, false), ("office-2", other, true)] {
+        let prefix = format!("fn_knock:frpc:v2:instance:{id}");
+        let meta = dst
+            .storage
+            .store
+            .get_json_value(&format!("{prefix}:meta"))
+            .await
+            .unwrap()
+            .unwrap();
+        let target = std::path::Path::new(meta["configPath"].as_str().unwrap());
+        assert!(target.starts_with(&dst.settings.data_dir));
+        assert_eq!(
+            fs::read(target).await.unwrap(),
+            fs::read(path).await.unwrap()
+        );
+        let runtime = dst
+            .storage
+            .store
+            .get_json_value(&format!("{prefix}:runtime"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(runtime, json!({"desiredRunning":enabled}));
+    }
+    let mut legacy = payload;
+    legacy
+        .as_object_mut()
+        .unwrap()
+        .remove("protected_credentials");
+    let old = dst.settings.data_dir.join("frp/frpc.toml");
+    fs::write(&old, "# local edit").await.unwrap();
+    let result = import::apply_payload(&dst, legacy, &Translator::new("en"), true)
+        .await
+        .unwrap();
+    assert!(result["warnings"][0].as_str().unwrap().contains("FRP"));
+    assert_eq!(fs::read_to_string(old).await.unwrap(), "# local edit");
+    assert!(
+        dst.storage
+            .store
+            .get_json_value("fn_knock:frpc:v2:instance:office-2:runtime")
+            .await
+            .unwrap()
+            .unwrap()["desiredRunning"]
+            == true
+    );
+}
+
+#[tokio::test]
+async fn frp_missing_source_is_not_replaced_by_default_template() {
+    let (_dir, state) = maintenance_test_state().await;
+    let file = seed_frp(&state, "primary", false).await;
+    fs::remove_file(&file).await.unwrap();
+    assert!(export_backup_payload(&state).await.is_err());
+    assert!(!file.exists());
+}
+
+#[tokio::test]
+async fn frp_recovery_rolls_back_an_interrupted_file_swap() {
+    let (_dir, state) = maintenance_test_state().await;
+    let primary = seed_frp(&state, "primary", false).await;
+    let other = seed_frp(&state, "office-2", true).await;
+    let snapshot = crate::frpc::backup::export(&state, &mut vec![])
+        .await
+        .unwrap()
+        .unwrap();
+    fs::write(&primary, "old = true").await.unwrap();
+    fs::remove_file(&other).await.unwrap();
+    let staged = crate::frpc::backup::stage(&state, &snapshot).await.unwrap();
+    crate::frpc::backup::install(&state, staged, &mut vec![])
+        .await
+        .unwrap();
+    assert!(other.exists());
+    crate::frpc::backup::recover(&state).await.unwrap();
+    assert!(!other.exists());
+    assert_eq!(fs::read_to_string(&primary).await.unwrap(), "old = true");
+    crate::frpc::backup::recover(&state).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn frp_rejects_symlinked_instance_directory() {
+    let (_dir, state) = maintenance_test_state().await;
+    seed_frp(&state, "primary", false).await;
+    let other = seed_frp(&state, "office-2", true).await;
+    let snapshot = crate::frpc::backup::export(&state, &mut vec![])
+        .await
+        .unwrap()
+        .unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::remove_dir_all(other.parent().unwrap()).await.unwrap();
+    std::os::unix::fs::symlink(outside.path(), other.parent().unwrap()).unwrap();
+    assert!(crate::frpc::backup::stage(&state, &snapshot).await.is_err());
+    assert!(!outside.path().join("frpc.toml").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn frp_restore_launches_only_enabled_instances() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+    let (_source, src) = maintenance_test_state().await;
+    let primary = seed_frp(&src, "primary", false).await;
+    fs::write(primary, "includes = ['profiles/*.toml']")
+        .await
+        .unwrap();
+    seed_frp(&src, "office-2", true).await;
+    let payload = export_backup_payload(&src).await.unwrap();
+    let (_target, dst) = maintenance_test_state().await;
+    let Some(bin) = crate::frp_utils::frp_binary_path(
+        &dst.settings.data_dir,
+        crate::frp_utils::detect_frp_platform(),
+        "frpc",
+    ) else {
+        return;
+    };
+    fs::create_dir_all(bin.parent().unwrap()).await.unwrap();
+    fs::write(
+        &bin,
+        b"#!/bin/sh\n[ \"$1\" = verify ] && exit 0\nexec sleep 12\n",
+    )
+    .await
+    .unwrap();
+    fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700))
+        .await
+        .unwrap();
+    let result = import::apply_payload(&dst, payload, &Translator::new("en"), true)
+        .await
+        .unwrap();
+    assert_eq!(result["frp_warnings"], "external");
+    crate::frpc::backup::resume(&dst).await.unwrap();
+    let mut report = String::new();
+    for _ in 0..100 {
+        report = crate::frpc::backup::progress(&dst).await.unwrap();
+        if report.contains("office-2 running") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    dst.tunnel
+        .supervisors
+        .shutdown_all(Duration::from_secs(3))
+        .await;
+    assert!(report.contains("primary disabled"), "{report}");
+    assert!(report.contains("office-2 running"), "{report}");
+}
+
+#[tokio::test]
+async fn frp_export_rejects_duplicate_ids_and_redacts_parser_errors() {
+    let (_dir, state) = maintenance_test_state().await;
+    let path = seed_frp(&state, "primary", false).await;
+    seed_frp(&state, "office-2", false).await;
+    fs::write(path, "auth.token = 'incomplete-secret")
+        .await
+        .unwrap();
+    let err = export_backup_payload(&state).await.unwrap_err();
+    assert!(!format!("{err:?}").contains("incomplete-secret"));
+    state
+        .storage
+        .store
+        .set_string_value("fn_knock:frpc:v2:instance_ids", r#"["primary","primary"]"#)
+        .await
+        .unwrap();
+    let err = export_backup_payload(&state).await.unwrap_err();
+    assert!(format!("{err:?}").contains("Duplicate FRP"));
+}
+
+#[tokio::test]
+async fn frp_restore_detach_preserves_intent_during_missing_component_retry() {
+    use crate::frpc::backup;
+    let (_root, state) = maintenance_test_state().await;
+    seed_frp(&state, "primary", false).await;
+    seed_frp(&state, "office-2", true).await;
+    backup::resume(&state).await.unwrap();
+    let report = backup::progress(&state).await.unwrap();
+    assert!(report.contains("primary disabled"), "{report}");
+    assert!(report.contains("office-2 missing"), "{report}");
+    backup::detach(&state).await.unwrap();
+    assert!(backup::progress(&state).await.unwrap().is_empty());
+    for (id, enabled) in [("primary", false), ("office-2", true)] {
+        let k = format!("fn_knock:frpc:v2:instance:{id}:runtime");
+        let runtime = state
+            .storage
+            .store
+            .get_json_value(&k)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(runtime["desiredRunning"], enabled);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn frp_bad_second_destination_does_not_stop_existing_instances() {
+    let (_dir, state) = maintenance_test_state().await;
+    let primary = seed_frp(&state, "primary", true).await;
+    let other = seed_frp(&state, "office-2", false).await;
+    let payload = export_backup_payload(&state).await.unwrap();
+    fs::write(&primary, "serverAddr = 'current'").await.unwrap();
+    crate::frpc::backup::resume(&state).await.unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::remove_dir_all(other.parent().unwrap()).await.unwrap();
+    std::os::unix::fs::symlink(outside.path(), other.parent().unwrap()).unwrap();
+    assert!(
+        import::apply_payload(&state, payload, &Translator::new("en"), true)
+            .await
+            .is_err()
+    );
+    let report = crate::frpc::backup::progress(&state).await.unwrap();
+    assert!(report.contains("primary missing"), "{report}");
+    assert_eq!(
+        fs::read_to_string(&primary).await.unwrap(),
+        "serverAddr = 'current'"
+    );
+    assert!(!outside.path().join("frpc.toml").exists());
+    crate::frpc::backup::detach(&state).await.unwrap();
+}
+
+#[tokio::test]
+async fn frp_mismatched_index_is_rejected_before_import() {
+    let (_dir, state) = maintenance_test_state().await;
+    let primary = seed_frp(&state, "primary", false).await;
+    seed_frp(&state, "office-2", false).await;
+    let payload = export_backup_payload(&state).await.unwrap();
+    fs::write(&primary, "serverAddr = 'unchanged'")
+        .await
+        .unwrap();
+    for bad in [
+        json!({"key":"fn_knock:frpc:v2:primary_instance_id","type":"string","value":"office-2","ttl_ms":null}),
+        json!({"key":"fn_knock:frpc:v2:instance:stray:meta","type":"string","value":"{}","ttl_ms":null}),
+    ] {
+        let mut invalid = payload.clone();
+        invalid["entries"].as_array_mut().unwrap().push(bad);
+        assert!(
+            import::apply_payload(&state, invalid, &Translator::new("en"), true)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(&primary).await.unwrap(),
+            "serverAddr = 'unchanged'"
+        );
+    }
+}
+
+#[tokio::test]
+async fn automatic_backup_emits_only_typed_frp_metadata_and_restores_online() {
+    let (_dir, state) = maintenance_test_state().await;
+    let primary = seed_frp(&state, "primary", false).await;
+    seed_frp(&state, "office-2", false).await;
+    let prefix = "fn_knock:frpc:v2:instance:primary";
+    let store = &state.storage.store;
+    let meta_key = format!("{prefix}:meta");
+    let mut meta = store.get_json_value(&meta_key).await.unwrap().unwrap();
+    meta["token"] = json!("legacy-secret");
+    store.set_json_value(&meta_key, &meta).await.unwrap();
+    store
+        .set_string_value(&format!("{prefix}:config"), "legacy-secret")
+        .await
+        .unwrap();
+    let archive = write_automatic_backup_archive(&state).await.unwrap();
+    let path = Path::new(archive["filePath"].as_str().unwrap());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(path).await.unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
+    let payload = parse_backup_payload_from_archive_native(&fs::read(path).await.unwrap()).unwrap();
+    assert!(!payload.to_string().contains("legacy-secret"));
+    assert!(!payload.to_string().contains("private-primary"));
+    let expected = fs::read(&primary).await.unwrap();
+    fs::write(&primary, "serverAddr = 'changed'").await.unwrap();
+    if let Some(bin) = crate::frp_utils::frp_binary_path(
+        &state.settings.data_dir,
+        crate::frp_utils::detect_frp_platform(),
+        "frpc",
+    ) {
+        fs::create_dir_all(bin.parent().unwrap()).await.unwrap();
+        fs::write(bin, "test placeholder").await.unwrap();
+    }
+    let result = import_backup_archive_from_automatic_directory(
+        &state,
+        archive["relativePath"].as_str().unwrap(),
+        &Translator::new("en"),
+    )
+    .await
+    .unwrap();
+    assert!(
+        result["synced_steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|step| step == "FRP")
+    );
+    assert_eq!(fs::read(&primary).await.unwrap(), expected);
+    crate::frpc::backup::detach(&state).await.unwrap();
+}

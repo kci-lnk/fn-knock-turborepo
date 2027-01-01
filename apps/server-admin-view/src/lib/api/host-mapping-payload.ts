@@ -6,6 +6,7 @@ import type {
 import { normalizeHostMappingAvailability } from "../host-mapping-availability";
 import {
   createDefaultStaticServe,
+  isP2pMapping,
   normalizeHostMappingStaticServe,
   normalizeHostMappingTargetType,
 } from "../host-mapping-target";
@@ -22,6 +23,7 @@ type HostMappingUpdatePayload = Pick<
   | "waf_enabled"
   | "use_auth"
   | "access_mode"
+  | "p2p_enabled"
   | "suppress_toolbar"
   | "preserve_host"
   | "is_default"
@@ -103,6 +105,7 @@ export const toHostMappingUpdatePayload = (
     waf_enabled: mapping.waf_enabled !== false,
     use_auth: mapping.use_auth,
     access_mode: mapping.access_mode,
+    p2p_enabled: isP2pMapping(mapping),
     suppress_toolbar: isProxy ? mapping.suppress_toolbar : true,
     preserve_host: isProxy && mapping.preserve_host,
     is_default: mapping.is_default === true,

@@ -4,11 +4,17 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useSyncedQueryTab } from "@admin-shared/composables/useSyncedQueryTab";
+import { Card } from "@/components/ui/card";
+import { isReverseProxySubdomainMode } from "@/lib/reverse-proxy-submode";
 import { isProtocolMappingVisible } from "@/lib/protocol-mapping-visibility";
 import { useConfigStore } from "@/store/config";
 
 const SubdomainTab = defineAsyncComponent(() => import("./SubdomainProxy.vue"));
 const ProtocolTab = defineAsyncComponent(() => import("./StreamMappings.vue"));
+
+const P2pMonitor = defineAsyncComponent(
+  () => import("./subdomain-proxy/P2pMonitor.vue"),
+);
 
 const route = useRoute();
 const router = useRouter();
@@ -18,9 +24,15 @@ const { t } = useI18n();
 const showProtocolTab = computed(() =>
   isProtocolMappingVisible(configStore.config),
 );
-const allowedTabs = computed(() =>
-  showProtocolTab.value ? ["subdomain", "protocol"] : ["subdomain"],
+const showP2pTab = computed(() =>
+  isReverseProxySubdomainMode(configStore.config),
 );
+const allowedTabs = computed(() => {
+  const tabs = ["subdomain"];
+  if (showProtocolTab.value) tabs.push("protocol");
+  if (showP2pTab.value) tabs.push("p2p");
+  return tabs;
+});
 const { currentTab, navigateTo } = useSyncedQueryTab({
   route,
   router,
@@ -45,6 +57,7 @@ const { currentTab, navigateTo } = useSyncedQueryTab({
           {{ t("admin.mappingManagement.title") }}
         </h2>
         <p
+          v-if="showProtocolTab"
           class="order-2 text-sm text-muted-foreground sm:col-span-2 sm:row-start-2"
         >
           {{ t("admin.mappingManagement.description") }}
@@ -59,6 +72,7 @@ const { currentTab, navigateTo } = useSyncedQueryTab({
             <TabsTrigger v-if="showProtocolTab" value="protocol">
               {{ t("admin.mappingManagement.protocolTab") }}
             </TabsTrigger>
+            <TabsTrigger v-if="showP2pTab" value="p2p">P2P</TabsTrigger>
           </TabsList>
         </div>
       </div>
@@ -68,6 +82,11 @@ const { currentTab, navigateTo } = useSyncedQueryTab({
       </TabsContent>
       <TabsContent v-if="showProtocolTab" value="protocol" class="pt-2">
         <ProtocolTab />
+      </TabsContent>
+      <TabsContent v-if="showP2pTab" value="p2p" class="pt-2">
+        <Card class="gap-4 p-4 sm:p-6">
+          <P2pMonitor />
+        </Card>
       </TabsContent>
     </Tabs>
   </div>

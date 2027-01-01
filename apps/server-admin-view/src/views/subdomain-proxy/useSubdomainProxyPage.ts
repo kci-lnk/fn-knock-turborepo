@@ -2,7 +2,11 @@ import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { toast } from "@admin-shared/utils/toast";
 import { useConfigStore } from "../../store/config";
-import { isAnySubdomainRoutingMode } from "../../lib/reverse-proxy-submode";
+import {
+  isAnySubdomainRoutingMode,
+  isReverseProxySubdomainMode,
+} from "../../lib/reverse-proxy-submode";
+import { provideP2pActivity } from "./useP2pActivity";
 import { ConfigAPI } from "@/lib/api/config";
 import { DashboardAPI } from "@/lib/api/dashboard";
 import { isDefaultDomainAvailableForBehavior } from "../../lib/gatewayUnmatchedRoute";
@@ -152,6 +156,9 @@ export const useSubdomainProxyPage = () => {
     trafficRealtimeStats,
     translate: (key) => t(key),
   });
+  provideP2pActivity(() =>
+    isReverseProxySubdomainMode(configStore.config) ? visibleMappings.value : [],
+  );
   const isGatewayPortalEnabled = computed(
     () => configStore.config?.gateway_portal?.enabled !== false,
   );

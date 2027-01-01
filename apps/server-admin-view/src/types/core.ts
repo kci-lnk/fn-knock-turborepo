@@ -156,6 +156,7 @@ export interface HostMapping {
   waf_enabled: boolean;
   use_auth: boolean;
   access_mode: HostAccessMode;
+  p2p_enabled?: boolean;
   suppress_toolbar: boolean;
   preserve_host: boolean;
   is_default: boolean;

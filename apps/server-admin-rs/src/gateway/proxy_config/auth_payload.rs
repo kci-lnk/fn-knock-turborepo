@@ -11,7 +11,7 @@ pub(crate) fn build_host_rules_payload_for_config(config: &Value) -> Value {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let items = if !host_mapping_grouped_view_from_config(config) {
+    let mut items = if !host_mapping_grouped_view_from_config(config) {
         build_host_rules_payload_with_groups(&mappings, &[])
     } else {
         let groups = normalize_host_mapping_groups(host_mapping_groups_from_config(config))
@@ -19,6 +19,16 @@ pub(crate) fn build_host_rules_payload_for_config(config: &Value) -> Value {
         let ordered = ordered_host_mappings_for_groups(&mappings, &groups);
         build_host_rules_payload_with_groups(&ordered, &groups)
     };
+    let stun = p2p::urls(config);
+    for rule in items.as_array_mut().into_iter().flatten() {
+        let enabled = is_reverse_proxy_subdomain_mode(config)
+            && rule["p2p_enabled"] == true
+            && rule["disabled"] != true;
+        rule["p2p_enabled"] = json!(enabled);
+        if enabled {
+            rule["p2p_stun_urls"] = json!(stun);
+        }
+    }
     let referenced = referenced_host_ipset_policy_ids(items.as_array().into_iter().flatten());
     let visibility_policies = config
         .get("visibility_policies")
@@ -96,6 +106,7 @@ fn build_host_rules_payload_with_groups(mappings: &[Value], groups: &[Value]) ->
                     "target_path_mode": target_path_mode,
                     "use_auth": object.get("use_auth").cloned().unwrap_or(Value::Bool(true)),
                     "access_mode": object.get("access_mode").cloned().unwrap_or(Value::String("login_first".to_string())),
+                    "p2p_enabled": p2p_mapping_enabled(object),
                     "suppress_toolbar": object.get("suppress_toolbar").cloned().unwrap_or(Value::Bool(false)),
                     "preserve_host": object.get("preserve_host").cloned().unwrap_or(Value::Bool(true)),
                     "is_default": object.get("is_default").cloned().unwrap_or(Value::Bool(false)),

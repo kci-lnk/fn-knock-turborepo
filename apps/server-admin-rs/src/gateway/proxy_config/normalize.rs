@@ -573,6 +573,8 @@ pub(super) fn normalize_host_mappings_for_catalog(
             "service_role".to_string(),
             Value::String(service_role.to_string()),
         );
+        let enable_p2p = p2p_mapping_enabled(&object);
+        object.insert("p2p_enabled".to_owned(), Value::Bool(enable_p2p));
         object.insert(
             "title".to_string(),
             Value::String(if target_type == HOST_TARGET_TYPE_PROXY {

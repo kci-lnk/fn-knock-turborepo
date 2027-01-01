@@ -438,6 +438,9 @@ fn operation_subject(
         .strip_prefix("/api/admin/")
         .or_else(|| path.strip_prefix("/api/internal/"))
         .unwrap_or(path);
+    if path == "config/gateway/p2p/activity" {
+        return ("点对点加速活动".to_string(), None);
+    }
     if path == "terminal/local" {
         return ("本机终端设置".to_string(), None);
     }
@@ -609,6 +612,7 @@ fn segment_label(segment: &str) -> String {
         "host_mappings" => "主机映射".to_string(),
         "hosts" => "主机".to_string(),
         "host-mappings" => "主机映射".to_string(),
+        "p2p" => "点对点加速设置与统计".to_string(),
         "http3" => "HTTP/3 设置".to_string(),
         "email" => "邮件".to_string(),
         "interfaces" => "网络接口".to_string(),

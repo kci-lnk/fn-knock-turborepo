@@ -34,6 +34,8 @@ mod metadata_html;
 mod metadata_refresh;
 mod metadata_special;
 mod normalize;
+mod p2p;
+pub(crate) use p2p::p2p_mapping_enabled;
 mod runtime;
 mod static_serve;
 mod stream_security;
@@ -1083,6 +1085,12 @@ pub fn proxy_config_routes() -> Router<AppState> {
 /// Keep the compatibility response shapes and revision headers documented in
 /// `openapi_docs`; handlers intentionally retain `Response` for localized
 /// runtime errors and rollback behavior.
+pub(crate) fn p2p_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(p2p::get_p2p, p2p::update_p2p))
+        .routes(routes!(p2p::get_p2p_activity))
+}
+
 pub(crate) fn host_mapping_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(get_host_mappings))

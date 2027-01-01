@@ -209,7 +209,7 @@ export const getHostMappingTargetText = (
 export const getLocationRulesCount = (mapping: HostMapping): number =>
   isProxyHostMapping(mapping) ? (mapping.locations?.length ?? 0) : 0;
 
-export const canRefreshHostMappingMetadata = (target: string): boolean => {
+const isHttpTarget = (target: string): boolean => {
   const normalizedTarget = target.trim();
   if (!isSupportedProxyTargetUrl(normalizedTarget)) return false;
   try {
@@ -218,3 +218,12 @@ export const canRefreshHostMappingMetadata = (target: string): boolean => {
     return false;
   }
 };
+
+export const canRefreshHostMappingMetadata = isHttpTarget;
+
+export const isP2pMapping = (mapping: HostMapping): boolean =>
+  mapping.p2p_enabled === true &&
+  mapping.use_auth === true &&
+  mapping.service_role !== "auth" &&
+  isProxyHostMapping(mapping) &&
+  isHttpTarget(mapping.target);

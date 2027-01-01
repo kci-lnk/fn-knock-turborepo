@@ -3206,6 +3206,11 @@ pub(crate) fn build_openapi_document() -> Value {
             "GatewayHostResponseUpdateData",
         ),
         (
+            "/api/admin/config/gateway/p2p",
+            "GatewayP2pData",
+            "GatewayP2pUpdateData",
+        ),
+        (
             "/api/admin/config/gateway/http3",
             "GatewayHttp3Data",
             "GatewayHttp3UpdateData",
@@ -3235,6 +3240,15 @@ pub(crate) fn build_openapi_document() -> Value {
             Some(request_schema),
         );
     }
+    insert_typed_enveloped_operation(
+        &mut paths,
+        &typed_gateway_settings,
+        "/api/admin/config/gateway/p2p/activity",
+        "get",
+        "GatewayP2pActivityData",
+        None,
+        None,
+    );
     insert_typed_enveloped_operation(
         &mut paths,
         &typed_fnos_certificate_sync,
@@ -5109,6 +5123,10 @@ pub(super) fn route_tag(path: &str) -> String {
         .to_string()
 }
 
+// Keep a single inventory baseline for the router probe and both document checks.
+#[cfg(test)]
+pub(crate) const EXPECTED_OPERATION_COUNT: usize = 483;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5273,7 +5291,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(operations, 480);
+        assert_eq!(operations, EXPECTED_OPERATION_COUNT);
         assert_eq!(documented_tags, operation_tags);
         assert!(documented_tags.iter().all(|tag| {
             tags.iter().any(|item| {
@@ -6019,7 +6037,7 @@ mod tests {
             .filter_map(Value::as_object)
             .flat_map(|path| path.values())
             .collect::<Vec<_>>();
-        assert_eq!(operations.len(), 480);
+        assert_eq!(operations.len(), EXPECTED_OPERATION_COUNT);
         assert!(
             operations
                 .iter()

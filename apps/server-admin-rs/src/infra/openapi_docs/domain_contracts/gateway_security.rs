@@ -261,3 +261,54 @@ pub(super) struct GatewayHttp3Data {
     active_connections: u64,
     handshake_failures: u64,
 }
+
+#[derive(Serialize, ToSchema)]
+pub(super) struct GatewayP2pUpdateData {
+    mode: String,
+    urls: Vec<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub(super) struct GatewayP2pConnectionData {
+    connection_no: u64,
+    user: String,
+    host: String,
+    state: String,
+    reason: String,
+    direct_bytes_per_second: u64,
+    direct_bytes: u64,
+    rtt_us: Option<u64>,
+    changed_at_ms: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub(super) struct GatewayP2pApplicationData {
+    host: String,
+    direct_users: u32,
+    direct_bytes_per_second: u64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub(super) struct GatewayP2pActivityData {
+    applications: Vec<GatewayP2pApplicationData>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub(super) struct GatewayP2pStatsData {
+    applications: Vec<GatewayP2pApplicationData>,
+    connections: Vec<GatewayP2pConnectionData>,
+    peers: u32,
+    direct_bytes: u64,
+    takeover_bytes: u64,
+    takeovers: u64,
+    ready_peers: u32,
+    direct_streams: u32,
+    takeover_streams: u32,
+}
+
+#[derive(Serialize, ToSchema)]
+pub(super) struct GatewayP2pData {
+    mode: String,
+    urls: Vec<String>,
+    stats: Option<GatewayP2pStatsData>,
+}

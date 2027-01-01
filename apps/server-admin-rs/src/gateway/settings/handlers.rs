@@ -4,6 +4,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 pub(super) fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .merge(crate::proxy_config::p2p_routes())
         .routes(routes!(get_gateway_http3, update_gateway_http3))
         .routes(routes!(get_gateway, update_gateway))
         .routes(routes!(get_gateway_visibility, update_gateway_visibility))

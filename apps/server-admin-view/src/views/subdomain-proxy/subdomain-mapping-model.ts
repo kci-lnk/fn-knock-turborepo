@@ -278,6 +278,7 @@ export const createDefaultMapping = (): HostMapping => ({
   waf_enabled: true,
   use_auth: true,
   access_mode: DEFAULT_ACCESS_MODE,
+  p2p_enabled: false,
   suppress_toolbar: false,
   preserve_host: true,
   is_default: false,
@@ -435,6 +436,12 @@ export const normalizeMappingForm = (
       serviceRole === "auth"
         ? DEFAULT_ACCESS_MODE
         : input.access_mode || DEFAULT_ACCESS_MODE,
+    p2p_enabled:
+      serviceRole !== "auth" &&
+      targetType === "proxy" &&
+      input.use_auth &&
+      !isWebSocketTarget(normalizedTarget) &&
+      input.p2p_enabled === true,
     suppress_toolbar:
       targetType !== "proxy"
         ? true

@@ -10,7 +10,7 @@ import "google/protobuf/empty.proto";
 // Generated clients and packaging tools consume this stable enum member.
 enum ControlApiVersion {
   CONTROL_API_VERSION_UNSPECIFIED = 0;
-  CONTROL_API_VERSION_CURRENT = 29;
+  CONTROL_API_VERSION_CURRENT = 30;
 }
 
 message RpcStatus {
@@ -159,6 +159,9 @@ message HostRule {
   string website_icon_path = 20;
   HostRuleTargetType target_type = 21;
   StaticServeConfig static_serve = 22;
+  bool p2p_enabled = 23;
+  // Effective policy snapshot. Empty means no STUN, never infer a default.
+  repeated string p2p_stun_urls = 24;
 }
 
 message StaticPathProbeRequest {
@@ -1242,6 +1245,8 @@ enum HttpAuthMode {
   HTTP_AUTH_MODE_PREFLIGHT_AND_VERIFY = 3;
   // Read-only host-scoped grant/probe inspection; never issues or renews.
   HTTP_AUTH_MODE_INSPECT_SUBDOMAIN_GRANT = 4;
+  // Read-only session inspection independent of IP or share grants.
+  HTTP_AUTH_MODE_INSPECT_P2P_SESSION = 5;
 }
 
 enum AuthCacheScope {
@@ -1316,6 +1321,12 @@ message AuthorizeHttpResponse {
   AuthCacheScope verify_cache_scope = 4;
   // Request-local only; defaults to false for older peers and failures.
   bool subdomain_grant_security_exempt = 5;
+  string p2p_binding = 6;
+  int64 p2p_until_ms = 7;
+  // Display only. Never accepted as an authorization or session key.
+  string p2p_user = 8;
+  // Internal accounting only. Never returned by the admin API.
+  string p2p_principal = 9;
 }
 
 message VerifyStreamAuthRequest {
@@ -1384,7 +1395,39 @@ message AuthCacheBarrier {
   uint64 revision = 3;
 }
 
+// Admin snapshot. connection_no is a process-local counter, not a peer key.
+message P2PConnection {
+  uint64 connection_no = 1;
+  string user = 2;
+  string host = 3;
+  string state = 4;
+  string reason = 5;
+  uint64 direct_bytes_per_second = 6;
+  uint64 direct_bytes = 7;
+  optional uint64 rtt_us = 8;
+  int64 changed_at_ms = 9;
+}
+
+message P2PApplication {
+  string host = 1;
+  uint32 direct_users = 2;
+  uint64 direct_bytes_per_second = 3;
+}
+
+message P2PStats {
+  uint32 peers = 1;
+  uint64 direct_bytes = 2;
+  uint64 takeover_bytes = 3;
+  uint64 takeovers = 4;
+  uint32 ready_peers = 5;
+  uint32 direct_streams = 6;
+  uint32 takeover_streams = 7;
+  repeated P2PConnection connections = 8;
+  repeated P2PApplication applications = 9;
+}
+
 service GatewayControlService {
+  rpc GetP2PStats(google.protobuf.Empty) returns (P2PStats);
   rpc InvalidateAuthCache(AuthCacheBarrier) returns (AuthCacheBarrier);
   rpc GetServerInfo(google.protobuf.Empty) returns (ServerInfo);
   rpc GetRuntimeInfo(google.protobuf.Empty) returns (GatewayRuntimeInfo);

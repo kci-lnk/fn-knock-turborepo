@@ -163,6 +163,40 @@ impl GoBackendClient {
         status_value("get_server_info", self.get_server_info_status().await?)
     }
 
+    pub async fn get_p2p_stats(&self) -> anyhow::Result<Value> {
+        let s = self
+            .control
+            .clone()
+            .get_p2p_stats(self.request(()))
+            .await?
+            .into_inner();
+        Ok(json!({
+            "peers": s.peers,
+            "ready_peers": s.ready_peers,
+            "direct_streams": s.direct_streams,
+            "takeover_streams": s.takeover_streams,
+            "direct_bytes": s.direct_bytes,
+            "takeover_bytes": s.takeover_bytes,
+            "takeovers": s.takeovers,
+            "applications": s.applications.iter().map(|a| json!({
+                "host": a.host,
+                "direct_users": a.direct_users,
+                "direct_bytes_per_second": a.direct_bytes_per_second,
+            })).collect::<Vec<_>>(),
+            "connections": s.connections.iter().map(|c| json!({
+                "connection_no": c.connection_no,
+                "user": c.user,
+                "host": c.host,
+                "state": c.state,
+                "reason": c.reason,
+                "direct_bytes_per_second": c.direct_bytes_per_second,
+                "direct_bytes": c.direct_bytes,
+                "rtt_us": c.rtt_us,
+                "changed_at_ms": c.changed_at_ms,
+            })).collect::<Vec<_>>(),
+        }))
+    }
+
     pub async fn get_runtime_info(&self) -> anyhow::Result<Value> {
         let mut client = self.control.clone();
         let info = client
@@ -1332,6 +1366,8 @@ fn parse_host_rules(value: &Value) -> Vec<HostRule> {
                     target_path_mode: string_field(item, "target_path_mode"),
                     use_auth: bool_field(item, "use_auth", true),
                     access_mode: string_field(item, "access_mode"),
+                    p2p_enabled: bool_field(item, "p2p_enabled", false),
+                    p2p_stun_urls: string_vec_field(item, "p2p_stun_urls"),
                     suppress_toolbar: bool_field(item, "suppress_toolbar", false),
                     preserve_host: bool_field(item, "preserve_host", true),
                     is_default: bool_field(item, "is_default", false),
@@ -1865,6 +1901,8 @@ fn host_rules_to_json(bundle: HostRules) -> Value {
                     "target_path_mode": item.target_path_mode,
                     "use_auth": item.use_auth,
                     "access_mode": item.access_mode,
+                    "p2p_enabled": item.p2p_enabled,
+                    "p2p_stun_urls": item.p2p_stun_urls,
                     "suppress_toolbar": item.suppress_toolbar,
                     "preserve_host": item.preserve_host,
                     "is_default": item.is_default,

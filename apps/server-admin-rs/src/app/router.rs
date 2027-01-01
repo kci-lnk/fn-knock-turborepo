@@ -1144,7 +1144,11 @@ mod tests {
             }
         }
 
-        assert_eq!(checked, 480, "all OpenAPI operations should be probed");
+        assert_eq!(
+            checked,
+            crate::openapi_docs::EXPECTED_OPERATION_COUNT,
+            "all OpenAPI operations should be probed"
+        );
     }
 
     #[tokio::test]

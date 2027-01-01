@@ -291,6 +291,7 @@ async fn run_auth_bridge_once(state: AppState, shutdown: &CancellationToken) -> 
         AUTHORIZE_HTTP_V1_CAPABILITY.to_string(),
         "subdomain_rule_grant_v1".to_string(),
         "inspect_subdomain_grant_v1".to_string(),
+        "p2p_browser_session_v1".to_string(),
     ];
     let ready = AuthBridgeEnvelope {
         request_id: String::new(),
@@ -672,6 +673,92 @@ async fn handle_authorize_http(
     let mut response = empty_authorize_http_response();
 
     let config = crate::auth::request_context::config(&state);
+    if request.mode == HttpAuthMode::InspectP2pSession as i32 {
+        use sha2::{Digest, Sha256};
+        // Never accept effective access from IP trust, a share or a rule grant.
+        if !crate::proxy_utils::is_reverse_proxy_subdomain_mode(&config) {
+            return response;
+        }
+        let host =
+            normalize_subdomain_access_host(&resolve_request_subdomain_access_key(&headers, &uri));
+        if !config["host_mappings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|rule| {
+                rule["disabled"] != true
+                    && rule["host"]
+                        .as_str()
+                        .map(normalize_subdomain_access_host)
+                        .as_deref()
+                        == Some(host.as_str())
+                    && rule
+                        .as_object()
+                        .is_some_and(crate::proxy_config::p2p_mapping_enabled)
+            })
+        {
+            return response;
+        }
+        let Ok((Some((id, session)), _)) =
+            resolve_presented_browser_session(&state, &headers, &config).await
+        else {
+            return response;
+        };
+        // A login may also grant IP access. Still require its actual browser cookie.
+        if !matches!(
+            session.grant_type.as_deref(),
+            Some("browser_session" | "login_ip_grant") | None
+        ) {
+            return response;
+        }
+        let Ok(scope) = crate::auth::request_context::fresh_scope(
+            &state,
+            resolve_session_subdomain_access(&state, &headers, &uri, &config, &session),
+        )
+        .await
+        else {
+            return response;
+        };
+        if !scope.allowed || !scope.protected_host {
+            return response;
+        }
+        let mut until = time_utils::now_ms() + 30_000;
+        for expiry in [
+            session.expires_at.as_deref(),
+            session
+                .sliding_expiration
+                .as_ref()
+                .map(|s| s.absolute_expires_at.as_str()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let Some(ms) = time_utils::parse_iso_ms(expiry) else {
+                return response;
+            };
+            until = until.min(ms);
+        }
+        response.p2p_binding = format!("{:x}", Sha256::digest(id.as_bytes()));
+        response.p2p_until_ms = until;
+        // Linked login methods count as one person. Never group by the
+        // display name, which may be shared by unrelated credentials.
+        let principal = if !session.totp_id.is_empty() {
+            format!("totp:{}", session.totp_id)
+        } else if !session.credential_id.is_empty() {
+            format!("credential:{}:{}", session.method, session.credential_id)
+        } else {
+            format!("session:{id}")
+        };
+        response.p2p_principal = format!("{:x}", Sha256::digest(principal.as_bytes()));
+        response.p2p_user = session
+            .credential_name
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(96)
+            .collect();
+        return response;
+    }
     if request.mode == HttpAuthMode::InspectSubdomainGrant as i32 {
         // No normal-access resolution, issuance, renewal or IP trust side effects.
         response.subdomain_grant_security_exempt =
@@ -716,7 +803,7 @@ async fn handle_authorize_http(
     let existing_rule_access = inspected_rule_access.unwrap_or(false);
     // A rule grant is host-scoped and must not refresh a broader FNOS/session
     // IP grant as a side effect of resolving normal access.
-    let normal_access = if matched_rule_valid || existing_rule_access {
+    let mut normal_access = if matched_rule_valid || existing_rule_access {
         PreflightNormalAccess::default()
     } else {
         match resolve_preflight_normal_access(
@@ -737,6 +824,10 @@ async fn handle_authorize_http(
         }
     };
 
+    // Background signaling and transport heartbeats aren't user activity.
+    if uri.path().starts_with("/__fnknock_p2p__/v1/") {
+        normal_access.sliding_session = None;
+    }
     let mut preflight_rejected = false;
     if run_preflight {
         let mut preflight = new_preflight_response();
@@ -825,6 +916,10 @@ fn empty_authorize_http_response() -> AuthorizeHttpResponse {
         preflight_cache_scope: AuthCacheScope::None as i32,
         verify_cache_scope: AuthCacheScope::None as i32,
         subdomain_grant_security_exempt: false,
+        p2p_binding: String::new(),
+        p2p_until_ms: 0,
+        p2p_user: String::new(),
+        p2p_principal: String::new(),
     }
 }
 
@@ -844,7 +939,7 @@ fn authorize_http_unavailable_response(
 
 fn http_auth_stages(mode: i32) -> (bool, bool) {
     match HttpAuthMode::try_from(mode).unwrap_or(HttpAuthMode::Unspecified) {
-        HttpAuthMode::InspectSubdomainGrant => (false, false),
+        HttpAuthMode::InspectP2pSession | HttpAuthMode::InspectSubdomainGrant => (false, false),
         HttpAuthMode::PreflightOnly => (true, false),
         HttpAuthMode::VerifyOnly => (false, true),
         HttpAuthMode::PreflightAndVerify | HttpAuthMode::Unspecified => (true, true),
@@ -2073,8 +2168,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn matched_upgrade_rule_is_transient_and_does_not_refresh_session_ip_mobility() {
+    async fn bridge_browser_fixture(p2p: bool) -> (tempfile::TempDir, AppState) {
         let directory = tempfile::tempdir().expect("temporary auth database");
         let mut settings = {
             let _environment = crate::test_support::EnvGuard::new(&[]);
@@ -2089,7 +2183,8 @@ mod tests {
             .storage
             .store
             .save_config(&json!({
-                "run_type": 3,
+                "run_type": if p2p {1} else {3},
+                "reverse_proxy_submode":"subdomain",
                 "auth_credential_settings": {
                     "post_login_ip_grant_mode": "follow_session",
                     "session_ip_mobility_enabled": true,
@@ -2098,6 +2193,8 @@ mod tests {
                 "host_mappings": [{
                     "host": "allowed.example.com",
                     "use_auth": true,
+                    "p2p_enabled":p2p,
+                    "target":"https://app.example.com",
                     "advanced_auth": {
                         "enabled": true,
                         "idle_ttl_seconds": 86_400,
@@ -2149,7 +2246,48 @@ mod tests {
             .add_session("session-1", &session, 3_600)
             .await
             .expect("login session");
+        (directory, state)
+    }
 
+    #[tokio::test]
+    async fn p2p_requires_live_browser_cookie_and_enabled_host() {
+        let (_directory, state) = bridge_browser_fixture(true).await;
+        let cookie = format!("{}=session-1", cookies::SESSION_COOKIE_NAME);
+        for (host, presented, allowed) in [
+            ("allowed.example.com", "", false),
+            ("allowed.example.com", "other=1", false),
+            ("another.example.com", cookie.as_str(), false),
+            ("allowed.example.com", cookie.as_str(), true),
+        ] {
+            let reply = handle_authorize_http(
+                state.clone(),
+                AuthorizeHttpRequest {
+                    context: Some(AuthContext {
+                        client_ip: "203.0.113.10".into(),
+                        forwarded_host: host.into(),
+                        forwarded_proto: "https".into(),
+                        path: "/__fnknock_p2p__/v1/renew".into(),
+                        cookie: presented.into(),
+                        ..Default::default()
+                    }),
+                    mode: HttpAuthMode::InspectP2pSession as i32,
+                    ..Default::default()
+                },
+            )
+            .await;
+            assert_eq!(!reply.p2p_binding.is_empty(), allowed);
+            assert_ne!(reply.p2p_binding, "session-1");
+            assert_eq!(!reply.p2p_principal.is_empty(), allowed);
+            assert_ne!(reply.p2p_principal, "totp-1");
+            assert_eq!(reply.p2p_user, if allowed { "unrestricted" } else { "" });
+            assert_eq!(reply.p2p_until_ms > time_utils::now_ms(), allowed);
+            assert!(reply.p2p_until_ms <= time_utils::now_ms() + 30_000);
+        }
+    }
+
+    #[tokio::test]
+    async fn matched_upgrade_rule_is_transient_and_does_not_refresh_session_ip_mobility() {
+        let (_directory, state) = bridge_browser_fixture(false).await;
         let response = handle_authorize_http(
             state.clone(),
             AuthorizeHttpRequest {

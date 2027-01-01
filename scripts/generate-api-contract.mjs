@@ -34,6 +34,9 @@ function validateContract(openapiPath) {
     throw new Error(`expected OpenAPI 3.1.0, got ${document.openapi}`);
   }
   const typedDomainOperations = new Map([
+    ["get /api/admin/config/gateway/p2p", null],
+    ["get /api/admin/config/gateway/p2p/activity", null],
+    ["post /api/admin/config/gateway/p2p", "GatewayP2pUpdateData"],
     ["get /api/admin/config/gateway/http3", null],
     ["post /api/admin/config/gateway/http3", "GatewayHttp3UpdateData"],
     ["get /api/admin/panel-sync/providers", null],

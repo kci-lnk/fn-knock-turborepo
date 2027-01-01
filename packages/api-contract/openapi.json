@@ -13325,6 +13325,206 @@
         ],
         "type": "object"
       },
+      "GatewayP2pActivityData": {
+        "properties": {
+          "applications": {
+            "items": {
+              "$ref": "#/components/schemas/GatewayP2pApplicationData"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "applications"
+        ],
+        "type": "object"
+      },
+      "GatewayP2pApplicationData": {
+        "properties": {
+          "direct_bytes_per_second": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "direct_users": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "host": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "direct_users",
+          "direct_bytes_per_second"
+        ],
+        "type": "object"
+      },
+      "GatewayP2pConnectionData": {
+        "properties": {
+          "changed_at_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "connection_no": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "direct_bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "direct_bytes_per_second": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "host": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "rtt_us": {
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_no",
+          "user",
+          "host",
+          "state",
+          "reason",
+          "direct_bytes_per_second",
+          "direct_bytes",
+          "changed_at_ms"
+        ],
+        "type": "object"
+      },
+      "GatewayP2pData": {
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "stats": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/GatewayP2pStatsData"
+              }
+            ]
+          },
+          "urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "urls"
+        ],
+        "type": "object"
+      },
+      "GatewayP2pStatsData": {
+        "properties": {
+          "applications": {
+            "items": {
+              "$ref": "#/components/schemas/GatewayP2pApplicationData"
+            },
+            "type": "array"
+          },
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/GatewayP2pConnectionData"
+            },
+            "type": "array"
+          },
+          "direct_bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "direct_streams": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "peers": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ready_peers": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "takeover_bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "takeover_streams": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "takeovers": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "applications",
+          "connections",
+          "peers",
+          "direct_bytes",
+          "takeover_bytes",
+          "takeovers",
+          "ready_peers",
+          "direct_streams",
+          "takeover_streams"
+        ],
+        "type": "object"
+      },
+      "GatewayP2pUpdateData": {
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "urls"
+        ],
+        "type": "object"
+      },
       "GatewayPortalData": {
         "properties": {
           "display_style": {
@@ -14378,6 +14578,12 @@
           "locations": {
             "items": {},
             "type": "array"
+          },
+          "p2p_enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "preserve_host": {
             "type": "boolean"
@@ -36625,6 +36831,173 @@
           }
         },
         "summary": "提交系统配置HTTP/3 设置",
+        "tags": [
+          "config"
+        ],
+        "x-fn-knock-contract-source": "utoipa"
+      }
+    },
+    "/api/admin/config/gateway/p2p": {
+      "get": {
+        "description": "读取和更新管理端、网关、安全及平台功能的配置。。`GET /api/admin/config/gateway/p2p` 用于读取当前状态、配置或导出内容，不会主动修改服务配置。 该操作不要求 JSON 请求体。 成功响应通常使用标准管理端 JSON 信封，具体 `data` 结构请查看响应 schema。",
+        "operationId": "get_api_admin_config_gateway_p2p",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GatewayP2pData"
+                    },
+                    "message": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "success": {
+                      "const": true,
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "「查看系统配置点对点加速设置与统计」成功，返回标准管理端 JSON 信封；具体 data 结构请查看响应 schema。"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "接口处理失败时返回标准错误信封；请结合 HTTP 状态、错误消息和服务日志排查。"
+          }
+        },
+        "summary": "查看系统配置点对点加速设置与统计",
+        "tags": [
+          "config"
+        ],
+        "x-fn-knock-contract-source": "utoipa"
+      },
+      "post": {
+        "description": "读取和更新管理端、网关、安全及平台功能的配置。。`POST /api/admin/config/gateway/p2p` 用于提交操作或创建、更新服务状态；执行结果以响应中的数据和消息为准。 请求体字段、必填项和可选值请以 Swagger 展开的 schema 为准。 成功响应通常使用标准管理端 JSON 信封，具体 `data` 结构请查看响应 schema。",
+        "operationId": "post_api_admin_config_gateway_p2p",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GatewayP2pUpdateData"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GatewayP2pData"
+                    },
+                    "message": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "success": {
+                      "const": true,
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "「提交系统配置点对点加速设置与统计」成功，返回标准管理端 JSON 信封；具体 data 结构请查看响应 schema。"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "接口处理失败时返回标准错误信封；请结合 HTTP 状态、错误消息和服务日志排查。"
+          }
+        },
+        "summary": "提交系统配置点对点加速设置与统计",
+        "tags": [
+          "config"
+        ],
+        "x-fn-knock-contract-source": "utoipa"
+      }
+    },
+    "/api/admin/config/gateway/p2p/activity": {
+      "get": {
+        "description": "读取和更新管理端、网关、安全及平台功能的配置。。`GET /api/admin/config/gateway/p2p/activity` 用于读取当前状态、配置或导出内容，不会主动修改服务配置。 该操作不要求 JSON 请求体。 成功响应通常使用标准管理端 JSON 信封，具体 `data` 结构请查看响应 schema。",
+        "operationId": "get_api_admin_config_gateway_p2p_activity",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GatewayP2pActivityData"
+                    },
+                    "message": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "success": {
+                      "const": true,
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "「查看点对点加速活动」成功，返回标准管理端 JSON 信封；具体 data 结构请查看响应 schema。"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "接口处理失败时返回标准错误信封；请结合 HTTP 状态、错误消息和服务日志排查。"
+          }
+        },
+        "summary": "查看点对点加速活动",
         "tags": [
           "config"
         ],

@@ -198,6 +198,25 @@ pub(super) fn ensure_go_host_protocol_modes_applied(
     let echoed_payload = response
         .get("data")
         .ok_or_else(|| "Go backend host-rules response is missing data".to_string())?;
+    let p2p_by_host = |payload: &Value| {
+        host_rule_items(payload)
+            .into_iter()
+            .flatten()
+            .filter(|item| item["p2p_enabled"] == true)
+            .map(|item| {
+                (
+                    normalize_host_value(item["host"].as_str().unwrap_or("")),
+                    item["p2p_stun_urls"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default(),
+                )
+            })
+            .collect::<HashMap<_, _>>()
+    };
+    if p2p_by_host(requested) != p2p_by_host(echoed_payload) {
+        return Err("Go gateway did not apply WebRTC settings".to_string());
+    }
     let requested_modes = host_protocol_modes_by_host(requested, "Host-rules request")?;
     let requested_disabled = disabled_hosts(requested);
     let echoed_disabled = disabled_hosts(echoed_payload);

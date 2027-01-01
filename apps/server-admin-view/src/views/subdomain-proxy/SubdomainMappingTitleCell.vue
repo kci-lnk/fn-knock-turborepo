@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/popover";
 import { TableCell } from "@/components/ui/table";
 import type { HostMapping } from "@/types";
+import P2pActivityButton from "./P2pActivityButton.vue";
 import { getMappingDisplayTitle } from "./model";
 
 withDefaults(
@@ -149,5 +150,9 @@ const { t } = useI18n();
         />
       </button>
     </div>
+    <P2pActivityButton
+      v-if="mapping.p2p_enabled && !mapping.disabled"
+      :mapping="mapping"
+    />
   </component>
 </template>

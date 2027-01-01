@@ -5,7 +5,7 @@
     "author": "kci-lnk",
     "homepage": "https://github.com/kci-lnk/fn-knock-turborepo",
     "description": "fn-knock 官方 fnOS 原生 FPK 应用源。",
-    "updated_at": "2026-12-25T11:25:13Z"
+    "updated_at": "2027-01-01T16:40:29Z"
   },
   "apps": {
     "fn-knock": {
@@ -28,10 +28,26 @@
       "license": "MIT",
       "install_type": "root",
       "service_port": 7999,
-      "icon_url": "https://raw.githubusercontent.com/kci-lnk/fn-knock-turborepo/v2.6.5/apps/fn-knock/ICON_256.PNG",
-      "readme_url": "https://raw.githubusercontent.com/kci-lnk/fn-knock-turborepo/v2.6.5/README.md",
-      "updated_at": "2026-12-25T11:25:13Z",
+      "icon_url": "https://raw.githubusercontent.com/kci-lnk/fn-knock-turborepo/v2.6.6/apps/fn-knock/ICON_256.PNG",
+      "readme_url": "https://raw.githubusercontent.com/kci-lnk/fn-knock-turborepo/v2.6.6/README.md",
+      "updated_at": "2027-01-01T16:40:29Z",
       "releases": {
+        "2.6.6": {
+          "changelog": "# fn-knock 2.6.6\n\n- 子域映射新增实验性 P2P 加速，默认关闭。需要登录的 HTTPS 反代站点可为部分媒体播放和文件下载启用 WebRTC 直连。浏览器自动选择线路，无法直连时沿用原有 HTTPS 线路。\n- 子域映射列表实时显示直连人数和速度，点击可查看线路切换原因。在「映射管理 → P2P」中可统一设置 STUN 服务器。使用默认公共 STUN 服务时，该服务会收到你的公网地址。\n- 修复导入备份后 FRP 多实例配置和启用状态未完整恢复的问题。旧备份中缺失的配置无法补回，请升级后重新导出 `.knock` 备份。\n- OpenWrt 新增 LuCI「敲门恢复助手」，支持保留配置升级和全新刷机后恢复。刷机前请将新备份保存到路由器以外的设备，妥善保管其中的凭据。\n- 修复旧版飞牛同步客户端不兼容的问题\n- 修复使用 iptables-nft 1.8.9 或 1.8.10 时，防火墙规则链已不存在却仍可能报清理失败的问题。\n- 部分设备性能调整\n",
+          "updated_at": "2027-01-01T16:40:29Z",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/kci-lnk/fn-knock-turborepo/releases/download/v2.6.6/fn-knock-2.6.6-fnos-amd64.fpk",
+              "sha256": "78619c67cdb20542d43e9ff9d6de10445b54d52f806d8a88b1962968996637b2",
+              "size": 33436885
+            },
+            "arm": {
+              "download_url": "https://github.com/kci-lnk/fn-knock-turborepo/releases/download/v2.6.6/fn-knock-2.6.6-fnos-arm64.fpk",
+              "sha256": "850aca48feabd73bfca2a30f4e2a292c7646a250e809b4ac1706ec0ae855f217",
+              "size": 32181268
+            }
+          }
+        },
         "2.6.5": {
           "changelog": "# fn-knock 2.6.5\n\n- 改进飞牛 fnOS 的 DDNS IPv6 恢复功能。进入页面或手动刷新时会重新扫描网卡，并显示部分网卡被排除的原因。若未发现可用网卡，一分钟后会自动重试。\n- 修复白名单在并发更新时可能出现的数据不一致问题，避免补全 IP 归属地信息时恢复已撤销的授权或改变授权有效期。\n- 修复会话失效后待处理的授权仍可能生效的问题。\n- 减少认证页面加载时重复的工具栏校验，修复退出登录后认证缓存可能未清空的问题。\n- 修复部分设备的鉴权页面可能出现乱码的问题。\n- 修复管理后台横幅内容溢出的问题，提高事件标题和徽标的颜色对比度，方便阅读。\n",
           "updated_at": "2026-12-25T11:25:13Z",
@@ -45,22 +61,6 @@
               "download_url": "https://github.com/kci-lnk/fn-knock-turborepo/releases/download/v2.6.5/fn-knock-2.6.5-fnos-arm64.fpk",
               "sha256": "d912dd706ee65a1571c7ad57f1b602180aa586ed7b23ff60991a84e7ffd5173f",
               "size": 30160130
-            }
-          }
-        },
-        "2.6.3": {
-          "changelog": "# fn-knock 2.6.3\n\n- 减少群晖 DSM 套件冷启动时的磁盘写入，降低启动卡住的概率。\n- 仪表盘流量图会根据当前可见时段的峰值自动调整纵轴刻度，方便查看流量变化。修复了首次采样时速率显示不准确的问题。\n- 修复有些设备升级失败的问题，升级时可自动修复部分 SQLite 键索引损坏问题。\n- Lite版本将按应用商店审核要求，需用户手动开启IPv6监听。\n- 其他体验改进。",
-          "updated_at": "2026-12-20T18:09:14Z",
-          "packages": {
-            "x86": {
-              "download_url": "https://github.com/kci-lnk/fn-knock-turborepo/releases/download/v2.6.3/fn-knock-2.6.3-fnos-amd64.fpk",
-              "sha256": "38239fcde454deae08bc2dde0f5db287a1bb3a621bf41f292026aa273e53c065",
-              "size": 31247727
-            },
-            "arm": {
-              "download_url": "https://github.com/kci-lnk/fn-knock-turborepo/releases/download/v2.6.3/fn-knock-2.6.3-fnos-arm64.fpk",
-              "sha256": "5107f4aea101eb855e1b5ab0c5d40bbb013cfdf384fd05b689694a76de6c816d",
-              "size": 30144078
             }
           }
         }
